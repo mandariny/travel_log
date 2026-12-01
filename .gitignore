@@ -1,0 +1,10 @@
+.env
+.env.*
+!.env.example
+.next/
+next-env.d.ts
+*.tsbuildinfo
+node_modules/
+.npm-cache/
+supabase/.temp/
+supabase/.branches/

@@ -1,0 +1,333 @@
+import {esc} from './app.js';
+import {searchPlaces} from './maps.js';
+
+const field = (key,label,value='',type='text',attr='')=>'<label class="field">'+label+'<input name="'+key+'" type="'+type+'" value="'+esc(value)+'" '+attr+'></label>';
+const textarea = (key,label,value)=>'<label class="field">'+label+'<textarea name="'+key+'" rows="2">'+esc(value)+'</textarea></label>';
+const select = (key,label,choices,value,attr='')=>'<label class="field">'+label+'<select name="'+key+'" '+attr+'>'+
+  choices.map(choice=>{const [id,name]=Array.isArray(choice)?choice:[choice,choice];
+    return '<option value="'+esc(id)+'" '+(id===value?'selected':'')+'>'+esc(name)+'</option>';}).join('')+'</select></label>';
+const toggle = (key,label,checked=false)=>'<label class="row"><input name="'+key+'" type="checkbox" '+(checked?'checked':'')+'> '+label+'</label>';
+const grid = (...children)=>'<div class="grid2">'+children.join('')+'</div>';
+const button = (label,key,style='')=>'<button class="btn '+style+'" type="button" data-dialog="'+key+'">'+label+'</button>';
+const formError = form => form.querySelector('.form-error');
+const val = form => Object.fromEntries(new FormData(form));
+const types = ['관광','식사','숙소','교통','기타'];
+const dateField = (key,label,value,required=true)=>field(key,label,value,'date',required?'required':'');
+const at = (key,label,value,required=false)=>field(key,label,value,'datetime-local',required?'required':'');
+const amount = (key,label,value,required=true)=>field(key,label,value,'text',(required?'required ':'')+'inputmode="decimal"');
+const note = data=>textarea('memo','메모',data.memo);
+const link = data=>field('url','예약 링크',data.url,'url');
+const zoneField=(key,label,value)=>field(key,label,value,'text','placeholder="Asia/Seoul" required');
+const formatInput = (minor,code) => {
+  const digits=new Intl.NumberFormat('ko',{style:'currency',currency:code}).resolvedOptions().maximumFractionDigits;
+  const raw=String(minor).padStart(digits+1,'0');
+  return digits?raw.slice(0,-digits)+'.'+raw.slice(-digits):raw;
+};
+
+export function dialogs({state,dialog,api,save,list,openRoom,start,toast,person,items,showStamp,money}) {
+  function show(title,html,handlers={}) {
+    dialog.innerHTML='<div class="spread"><h2 id="dialog-title">'+title+'</h2>'+button('닫기','close')+'</div>'+html;
+    dialog.onclick=async event=>{
+      const target=event.target.closest('[data-dialog]');
+      if (!target || target.disabled) return;
+      if (target.dataset.dialog==='close') return dialog.close();
+      target.disabled=true;
+      try { await handlers[target.dataset.dialog]?.(target); }
+      catch(error) {
+        const errorNode=dialog.querySelector('.form-error');
+        if (errorNode) errorNode.textContent=error.message;
+        else toast(error.message);
+      } finally {target.disabled=false;}
+    };
+    if (!dialog.open) dialog.showModal();
+  }
+  function form(title,html,commit,{remove,submit='저장',prepare}={}) {
+    show(title,'<form class="form">'+html+'<p class="form-error" role="alert"></p><div class="actions"><button type="submit" class="btn primary">'+submit+'</button>'+
+      (remove?button('삭제','delete','danger'):'')+'</div></form>',{delete:async()=>{
+        if (confirm(remove.message)) {await remove.click();dialog.close();}
+      }});
+    const element=dialog.querySelector('form');
+    element.onsubmit=async event=>{
+      event.preventDefault();
+      if (element.dataset.saving) return;
+      element.dataset.saving='1';formError(element).textContent='';
+      event.submitter.disabled=true;
+      try {await commit(val(element),element);dialog.close();}
+      catch(error) {formError(element).textContent=error.message;}
+      finally {delete element.dataset.saving;event.submitter.disabled=false;}
+    };
+    prepare?.(element);
+  }
+  function demo() {
+    form('로컬 데모 계정',field('name','표시 이름','','text','required maxlength="40"')+
+      '<p class="muted">다른 멤버로 참여하려면 시크릿 창이나 별도 브라우저 프로필에서 새 데모 계정을 만드세요.</p>',
+      async body=>{await api('/api/demo',body);await start();if(state.invite) setTimeout(join,0);},{submit:'데모 시작'});
+  }
+  function create() {
+    const requestId=crypto.randomUUID();
+    const today=new Date().toLocaleDateString('sv-SE');
+    form('여행방 만들기',field('title','여행명','','text','required maxlength="120"')+field('destination','여행지','','text','required maxlength="120"')+
+      grid(dateField('start','시작일',today),dateField('end','종료일',today))+
+      grid(zoneField('zone','여행지 시간대','Asia/Seoul'),field('currency','정산 기준 통화','KRW','text','required maxlength="3"'))+
+      field('password','방 비밀번호','','password','required minlength="6" maxlength="128" autocomplete="new-password"'),
+      async body=>{const room=await api('/api/rooms',{...body,requestId,currency:body.currency.toUpperCase()});await openRoom(room.id);toast('여행방을 만들었습니다.');},
+      {submit:'방 만들기'});
+  }
+  function join() {
+    form('여행방 참여',field('code','초대 코드',state.invite,'text','required')+
+      field('password','방 비밀번호','','password','required autocomplete="off"'),async body=>{
+        const room=await api('/api/join',{...body,code:body.code.includes('://')?new URL(body.code).searchParams.get('invite'):body.code});
+        state.invite='';history.replaceState(null,'','/');await openRoom(room.id);toast('여행방에 참여했습니다.');
+      },{submit:'참여하기'});
+  }
+  function memberOptions(also=[]) {
+    return state.data.members.filter(member=>member.active || also.includes(member.id))
+      .map(member=>[member.id,member.name+(member.active?'':' (이전 멤버)')]);
+  }
+  function edit(kind,item=null,suggested=null) {
+    const room=state.data.room;
+    const data=item?.data || suggested || {};
+    const title={schedule:'일정',booking:'예약',expense:'지출',transfer:'송금 기록',personal:'개인 준비물',packing:'공용 준비물'}[kind];
+    const id=item?.id || crypto.randomUUID();
+    let html=kind==='transfer'?'':field('title','제목',data.title,'text','required maxlength="120"');
+    let prepare;
+    if (kind==='schedule') {
+      html+=grid(select('type','일정 유형',types,data.type),dateField('date','시간 미정일 때 날짜',data.date || state.date))+
+        grid(at('start','시작 일시 · '+esc(room.zone),data.start),at('end','종료 일시 · '+esc(room.zone),data.end))+
+        field('place','장소명',data.place)+field('address','주소',data.address)+
+        (state.config.mapsKey?'<div class="stack"><div class="actions">'+button('Google 장소 검색','find')+'</div><div id="place-results" class="stack" aria-live="polite"></div></div>':'')+
+        grid(field('lat','위도',data.lat,'number','step="any" min="-90" max="90"'),field('lng','경도',data.lng,'number','step="any" min="-180" max="180"'))+
+        (data.placeId?'<p class="muted">Google Maps 장소 연결됨</p>':'')+'<input name="placeId" type="hidden" value="'+esc(data.placeId)+'">'+note(data)+link(data)+field('cost','예상 비용 · 정산 별도',data.cost)+
+        '<p id="overlap" class="muted" role="status"></p>';
+      prepare=element=>{
+        function overlap() {
+          const v=val(element);
+          const peers=items('schedule').filter(row=>row.id!==id && row.data.utc).map(({data})=>{
+            const toLocal=utc=>new Intl.DateTimeFormat('sv-SE',{timeZone:room.zone,dateStyle:'short',timeStyle:'short',hourCycle:'h23'}).format(new Date(utc)).replace(' ','T');
+            const start=toLocal(data.utc);
+            return {start,end:data.endUtc?toLocal(data.endUtc):start};
+          });
+          const warning=v.start && peers.some(row=>row.start===v.start || (row.start<(v.end || v.start) && row.end>v.start));
+          element.querySelector('#overlap').textContent=warning?'다른 일정과 시간이 겹칩니다. 저장할 수 있습니다.':'';
+        }
+        element.addEventListener('input',event=>{
+          if (['place','address','lat','lng'].includes(event.target.name)) element.elements.placeId.value='';
+          overlap();
+        });
+        overlap();
+        const find=element.querySelector('[data-dialog=find]');
+        if (find) find.onclick=async()=>{
+          const results=element.querySelector('#place-results');
+          const query=[element.elements.place.value,element.elements.address.value].filter(Boolean).join(' ');
+          if (!query.trim()) {results.textContent='장소명 또는 주소를 입력해 주세요.';return;}
+          find.disabled=true;results.textContent='장소를 검색하는 중…';
+          try {
+            const places=await searchPlaces(query,state.config);
+            results.textContent=places.length?'Google Maps 검색 결과 · 장소를 선택하세요.':'검색 결과가 없습니다.';
+            for (const place of places) {
+              const option=document.createElement('button');
+              option.type='button';option.className='btn';option.textContent=place.place+' · '+place.address;
+              option.onclick=()=>{
+                element.elements.placeId.value=place.placeId;
+                element.elements.lat.value='';element.elements.lng.value='';
+                results.textContent='장소를 연결했습니다. 저장하면 지도에서 해당 장소의 최신 위치를 불러옵니다.';
+              };
+              results.append(option);
+            }
+          } catch {results.textContent='장소 검색에 실패했습니다. 주소나 좌표를 직접 입력할 수 있습니다.';}
+          finally {find.disabled=false;}
+        };
+      };
+    }
+    if (kind==='booking') {
+      const coords=(prefix='')=>grid(field(prefix+'lat','위도',data[prefix+'lat'],'number','step="any" min="-90" max="90"'),
+        field(prefix+'lng','경도',data[prefix+'lng'],'number','step="any" min="-180" max="180"'));
+      html+=select('type','예약 유형',['숙소','항공','기차','버스','배','기타'],data.type)+
+        '<fieldset data-hotel><legend>숙소 위치</legend>'+field('address','숙소 주소',data.address)+coords()+'</fieldset>'+
+        '<fieldset data-transport><legend>교통편 정보</legend><div class="stack">'+field('service','항공편 또는 편명',data.service)+
+          grid(field('from','출발지',data.from,'text','required'),field('to','도착지',data.to,'text','required'))+
+          grid(zoneField('fromZone','출발지 시간대',data.fromZone || room.zone),zoneField('toZone','도착지 시간대',data.toZone || room.zone))+
+          '<h3>출발 좌표</h3>'+coords('from')+'<h3>도착 좌표</h3>'+coords('to')+
+          field('terminal','터미널',data.terminal)+'</div></fieldset>'+
+        grid(at('start','체크인 또는 출발 일시',data.start,true),at('end','체크아웃 또는 도착 일시',data.end,true))+
+        '<fieldset data-transport><legend>직접 확인한 마감 시각</legend><div class="stack">'+
+          at('immigration','입국 수속 · 도착지 시간대',data.immigration)+at('checkin','항공사 체크인 마감 · 출발지 시간대',data.checkin)+
+          at('boarding','탑승 마감 · 출발지 시간대',data.boarding)+
+          field('otherLabel','직접 지정 마감 이름',data.otherLabel)+at('other','직접 지정 마감 · 출발지 시간대',data.other)+'</div></fieldset>'+
+        field('lead','알림 · 몇 분 전',data.lead ?? 60,'number','min="0" max="10080" required')+link(data)+note(data)+
+        '<p class="muted">입력한 시각으로 연결 일정과 알림을 갱신합니다. 여행 기간 밖 일정의 알림은 알림 목록에서 확인할 수 있습니다.</p>';
+      prepare=element=>{
+        const sync=()=>{
+          const hotel=element.elements.type.value==='숙소';
+          for (const fs of element.querySelectorAll('fieldset')) fs.disabled=fs.hidden=hotel?fs.hasAttribute('data-transport'):fs.hasAttribute('data-hotel');
+        };
+        element.elements.type.onchange=sync;sync();
+      };
+    }
+    if (kind==='expense') {
+      const choices=memberOptions([data.payer,...(data.people || [])]);
+      html+=grid(dateField('date','결제 날짜',data.date || state.date),select('category','카테고리',['관광','식사','숙소','교통','쇼핑','기타'],data.category))+
+        select('payer','실제 결제자',choices,data.payer || state.user.id)+
+        grid(amount('amount','실제 결제 금액',data.amount),field('currency','결제 통화',data.currency || room.currency,'text','required maxlength="3"'))+
+        amount('rate','확정 환율 · 1 결제 통화당 '+esc(room.currency),data.rate,false)+
+        select('split','분할 방식',[['equal','균등 분할'],['custom','직접 지정']],data.split)+
+        '<fieldset><legend>분담 대상</legend><div class="stack">'+choices.map(([key,label])=>'<div data-share="'+esc(key)+'">'+
+          toggle('share-'+key,esc(label),data.people?.includes(key) ?? true)+
+          '<div data-custom>'+amount('custom-'+key,'직접 분담 금액',data.custom?.[key],false)+'</div></div>').join('')+'</div></fieldset>'+note(data);
+      prepare=element=>{
+        const sync=()=>{
+          const rate=element.elements.rate;
+          const foreign=element.elements.currency.value.toUpperCase()!==room.currency;
+          rate.disabled=!foreign;rate.required=foreign;rate.closest('label').hidden=!foreign;
+          for (const row of element.querySelectorAll('[data-share]')) {
+            const selected=element.elements['share-'+row.dataset.share].checked;
+            const visible=selected && element.elements.split.value==='custom';
+            row.querySelector('[data-custom]').hidden=!visible;
+            element.elements['custom-'+row.dataset.share].required=visible;
+          }
+        };
+        element.addEventListener('input',sync);sync();
+      };
+    }
+    if (kind==='transfer') {
+      const choices=state.data.members.map(({id,name,active})=>[id,name+(active?'':' (이전 멤버)')]);
+      html+=grid(select('from','보낸 사람',choices,data.from),select('to','받은 사람',choices,data.to))+
+        grid(dateField('date','송금 날짜',data.date || state.date),amount('amount','금액 · '+esc(room.currency),data.amount))+
+        toggle('done','송금 완료',data.done)+note(data)+'<p class="muted">완료된 기록은 잔액에 반영됩니다.</p>';
+    }
+    if (['packing','personal'].includes(kind)) {
+      html+=field('count','수량',data.count ?? 1,'number','min="1" required')+
+        (kind==='packing'?select('assignee','담당자',[['','미지정'],...memberOptions([data.assignee])],data.assignee):'')+
+        toggle('done','준비 완료',data.done)+note(data);
+    }
+    const remove=item?{
+      message:kind==='booking'?'예약을 삭제하면 연결된 일정과 알림도 삭제됩니다. 계속할까요?':'이 항목을 삭제할까요?',
+      click:()=>save({action:'item',id,kind,version:item.version,remove:true},'삭제했습니다.')
+    }:null;
+    form(title+(item?' 수정':' 추가'),html,(input,element)=>{
+      if (kind==='expense') {
+        input.currency=input.currency.toUpperCase();
+        input.people=Object.keys(input).filter(key=>key.startsWith('share-')).map(key=>key.slice(6));
+        input.custom=Object.fromEntries(input.people.map(key=>[key,input['custom-'+key]]));
+        for (const key of Object.keys(input)) if (key.startsWith('share-') || key.startsWith('custom-')) delete input[key];
+      }
+      if (kind==='transfer') input.title='송금 기록';
+      if (element.elements.done) input.done=element.elements.done.checked;
+      return save({action:'item',id,kind,version:item?.version || 0,data:input});
+    },{remove,prepare});
+  }
+  function bookings() {
+    const rows=items('booking');
+    const handlers={new:()=>edit('booking')};
+    for (const item of rows) handlers[item.id]=()=>edit('booking',item);
+    show('숙소·교통 예약','<div class="stack">'+button('예약 추가','new','primary')+
+      (rows.length?rows.map(item=>'<div class="panel spread"><div><h3>'+esc(item.data.title)+'</h3><small>'+esc(item.data.type)+' · '+esc(item.data.start?.replace('T',' '))+'</small></div>'+
+        button('편집',item.id)+'</div>').join(''):'<p class="muted">등록된 예약이 없습니다.</p>')+'</div>',handlers);
+  }
+  async function photos() {
+    const id=state.data.room.id;
+    const base='/api/photos/'+id;
+    function panel(rows,status='') {
+      const handlers={};
+      for (const row of rows.filter(row=>row.owner===state.user.id)) {
+        handlers[row.name]=async()=>{
+          if (!confirm('이 사진을 삭제할까요?')) return;
+          const response=await fetch(base+'/'+row.owner+'/'+row.name,{method:'DELETE'});
+          if (!response.ok) throw Error((await response.json()).error);
+          toast('사진을 삭제했습니다.');await photos();
+        };
+      }
+      show('여행 사진','<form class="form">'+
+        '<label class="field">사진 선택 · JPG, PNG, WebP<input name="photo" type="file" required accept="image/jpeg,image/png,image/webp"></label>'+
+        '<p class="muted">최대 3.9 MB · 이 여행방 멤버에게만 공개됩니다.</p>'+
+        '<p class="form-error" role="alert"></p><div><button class="btn primary" type="submit">사진 올리기</button></div></form>'+
+        '<section class="stack">'+(status?'<p class="muted" role="status">'+esc(status)+'</p>':rows.length?
+          '<div class="photos">'+rows.map(row=>'<article class="photo"><img loading="lazy" alt="'+esc(person(row.owner))+' 님의 여행 사진" src="'+
+            esc(base+'/'+row.owner+'/'+row.name)+'">'+(row.owner===state.user.id?button('삭제',row.name,'danger'):'')+'</article>').join('')+'</div>':
+          '<p class="muted">아직 등록한 사진이 없습니다.</p>')+'</section>',handlers);
+      const upload=dialog.querySelector('form');
+      upload.onsubmit=async event=>{
+        event.preventDefault();event.submitter.disabled=true;formError(upload).textContent='';
+        try {
+          const data=new FormData(upload);
+          if (data.get('photo').size > 3900000) throw Error('사진은 3.9 MB 이하로 줄여 주세요.');
+          const response=await fetch(base,{method:'POST',body:data});
+          if (!response.ok) throw Error((await response.json()).error);
+          toast('사진을 올렸습니다.');await photos();
+        } catch(error) {formError(upload).textContent=error.message;}
+        finally {event.submitter.disabled=false;}
+      };
+      return dialog.querySelector('form');
+    }
+    const marker=panel([],'사진을 불러오는 중…');
+    try {
+      const rows=await api(base);
+      if (dialog.open && dialog.contains(marker)) panel(rows);
+    } catch (error) {
+      if (dialog.open && dialog.contains(marker)) panel([],error.message);
+    }
+  }
+  async function pushSubscription() {
+    return (await navigator.serviceWorker?.getRegistration())?.pushManager?.getSubscription();
+  }
+  async function unsubscribe() {
+    const existing=await pushSubscription();
+    if (existing) {
+      try {await api('/api/push',{endpoint:existing.endpoint,remove:true});}
+      finally {await existing.unsubscribe();}
+    }
+  }
+  function settings() {
+    const view=state.data,room=view.room;
+    const owner=room.owner===state.user.id;
+    const invite=new URL('/?invite='+room.code,location.origin).href;
+    const handlers={
+      copy:async()=>{await navigator.clipboard.writeText(invite);toast('초대 링크를 복사했습니다.');},
+      password:()=>form('방 비밀번호 변경',field('password','새 비밀번호','','password','required minlength="6" maxlength="128"'),
+        data=>save({action:'password',...data})),
+      leave:async()=>{if(confirm('여행방에서 탈퇴할까요? 기존 정산 이력은 보존됩니다.')){await save({action:'leave'},'탈퇴했습니다.');dialog.close();}},
+      notify:async()=>{await save({action:'notify',enabled:!view.notify});settings();},
+      push:async()=>{
+        if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) throw Error('이 브라우저에서 웹 푸시를 지원하지 않습니다.');
+        if (await pushSubscription()) {await unsubscribe();toast('이 기기의 웹 푸시를 해제했습니다.');return;}
+        if (await Notification.requestPermission()!=='granted') throw Error('브라우저 알림 권한이 필요합니다. 앱 알림 목록은 계속 사용할 수 있습니다.');
+        await navigator.serviceWorker.register('/sw.js');
+        const registration=await navigator.serviceWorker.ready;
+        const value=state.config.pushKey.replace(/-/g,'+').replace(/_/g,'/');
+        const applicationServerKey=Uint8Array.from(atob(value+'='.repeat((4-value.length%4)%4)),c=>c.charCodeAt(0));
+        const sub=await registration.pushManager.subscribe({userVisibleOnly:true,applicationServerKey});
+        try {await api('/api/push',sub.toJSON());}
+        catch (error) {await sub.unsubscribe();throw error;}
+        toast('이 기기의 웹 푸시를 켰습니다.');
+      }
+    };
+    const active=view.members.filter(m=>m.active);
+    for (const m of active.filter(m=>m.id!==state.user.id)) {
+      handlers['kick-'+m.id]=async()=>{if(confirm(m.name+' 님을 내보낼까요?')){await save({action:'kick',target:m.id});settings();}};
+      handlers['delegate-'+m.id]=async()=>{if(confirm(m.name+' 님에게 방장을 위임할까요?')){await save({action:'delegate',target:m.id});settings();}};
+    }
+    show('멤버 및 설정','<section class="stack"><h3>초대</h3><p class="muted break">'+esc(room.code)+'</p>'+field('inviteLink','초대 링크',invite,'url','readonly')+
+      '<div class="actions">'+button('링크 복사','copy')+(owner?button('방 비밀번호 변경','password'):'')+'</div></section>'+
+      '<section class="stack"><h3>멤버 '+active.length+' / 10</h3>'+active.map(m=>'<div class="setting spread"><span>'+esc(m.name)+(room.owner===m.id?' · 방장':'')+'</span>'+
+        (owner && m.id!==state.user.id?'<div class="actions">'+button('방장 위임','delegate-'+m.id)+button('내보내기','kick-'+m.id,'danger')+'</div>':'')+'</div>').join('')+'</section>'+
+      '<section class="stack"><h3>내 알림 설정</h3><div class="actions">'+button(view.notify?'방 알림 끄기':'방 알림 켜기','notify')+
+        ((state.config.pushKey && state.user.mode!=='demo')?button('이 기기 웹 푸시 전환','push'):'')+'</div>'+
+      (state.config.pushKey?'':'<p class="muted">웹 푸시 서버 설정이 필요합니다. 앱 알림 목록은 사용할 수 있습니다.</p>')+'</section>'+
+      '<section>'+(owner?'<p class="muted">다른 멤버에게 방장을 위임한 뒤 탈퇴할 수 있습니다.</p>':button('여행방 탈퇴','leave','danger'))+'</section>',handlers);
+  }
+  function notices() {
+    const {room,notices,notify}=state.data;
+    const handlers={};
+    for (const notice of notices) handlers[notice.id]=async()=>{await save({action:'read',id:notice.id},'읽음으로 표시했습니다.');noticesDialog();};
+    show('알림','<div class="stack">'+(notices.length?notices.map(n=>'<article class="panel stack"><h3>'+esc(n.data.title)+'</h3>'+
+      '<p class="muted">'+showStamp(n.data.utc,n.data.zone)+' · '+esc(n.data.zone)+'</p><small>'+n.data.lead+'분 전 알림 · '+showStamp(n.data.due,room.zone)+'</small>'+
+      (n.read?'<span class="muted">읽음</span>':button('읽음으로 표시',n.id))+'</article>').join(''):'<p class="muted">'+
+      (notify?'도착한 알림이 없습니다.':'이 방의 알림을 껐습니다.')+'</p>')+'</div>',handlers);
+  }
+  const noticesDialog=notices;
+  return {demo,create,join,bookings,settings,notices,photos,unsubscribe,
+    new:kind=>edit(kind),
+    edit:id=>{const item=state.data.items.find(item=>item.id===id);if(item) edit(item.kind,item);},
+    suggest:index=>{const row=state.data.summary.suggestions[index];if(row) edit('transfer',null,{...row,amount:formatInput(row.minor,state.data.room.currency)});}
+  };
+}
