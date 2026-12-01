@@ -142,10 +142,10 @@ function entry() {
     (state.config.oauth?'<a class="btn primary" href="'+esc(link)+'">Google 계정으로 로그인</a>':'<p class="banner">Google 로그인 연결이 필요합니다.</p>')+
     (query.has('authError')?'<p class="banner error">Google 로그인에 실패했습니다. 다시 시도해 주세요.</p>':'')+'</section>'+
     (state.config.demo?'<section class="panel stack"><h2>로컬 데모</h2><p class="muted">별도 데모 계정으로 초대와 공동 편집을 체험할 수 있습니다.</p>'+action('데모 계정 만들기','demo')+'</section>':'')+'</div>';
-  return '<section class="section"><div class="spread"><h2>내 여행방</h2><div class="actions">'+action('초대 코드 입력','join')+action(icon('plus')+' 방 만들기','create','','primary')+'</div></div>'+
+  return '<section class="section"><div class="spread"><h2>내 여행방</h2><div class="actions">'+action('방번호 입력','join')+action(icon('plus')+' 방 만들기','create','','primary')+'</div></div>'+
     (state.invite?'<div class="panel spread"><p>받은 초대가 있습니다.</p>'+action('초대받은 방 참여','join')+'</div>':'')+
     (state.rooms.length?state.rooms.map(room=>'<article class="panel spread"><div><h3>'+esc(room.title)+'</h3><p class="muted">'+esc(room.destination)+' · '+short(room.start)+'–'+short(room.end)+'</p></div>'+action('열기','room',room.id)+'</article>').join(''):
-    empty('참여 중인 여행방이 없어요','새 여행방을 만들거나 받은 초대 코드로 참여하세요.'))+'</section>';
+    empty('참여 중인 여행방이 없어요','새 여행방을 만들거나 받은 방번호로 참여하세요.'))+'</section>';
 }
 function render() {
   const scroller=app.querySelector('.tabs');
@@ -160,6 +160,7 @@ function render() {
     state.user?action('로그아웃','logout'):'')+'</div></div></header><main class="shell">'+
     '<section class="hero"><small>'+(room?icon('map')+' '+esc(room.destination):'')+'</small><h1>'+esc(room?.title || state.config.name)+'</h1><p>'+
     (room?esc(room.start+' – '+room.end+' · '+room.zone):'친구들과 여행 일정부터 준비물까지 한곳에서 관리하세요.')+'</p></section>'+
+    (room?'<section class="section panel spread" aria-label="방번호"><p class="break">방번호 <strong>'+esc(room.code)+'</strong></p>'+action('방번호 복사','copy-room-code')+'</section>':'')+
     (state.user?.mode==='demo'?'<p class="banner">로컬 데모 · 실제 Google 계정 및 운영 데이터와 분리됩니다.</p>':'')+
     (state.warning?'<p class="banner error" role="alert">'+esc(state.warning)+' '+action('다시 연결','retry')+'</p>':'')+
     (state.loading?'<p class="boot" role="status">여행방을 불러오는 중…</p>':room?
@@ -241,6 +242,11 @@ const actions={
   room:openRoom,
   rooms:async()=>{disconnect();state.id=null;state.data=null;await list();},
   retry:()=>state.id?refresh(true):start(),
+  'copy-room-code':async()=>{
+    try {await navigator.clipboard.writeText(state.data.room.code);}
+    catch {throw Error('복사할 수 없어요. 화면에 표시된 방번호를 직접 복사해 주세요.');}
+    toast('방번호를 복사했습니다.');
+  },
   logout:async()=>{await forms.unsubscribe().catch(()=>{});await api('/api/logout',{});disconnect();state.id=null;state.data=null;state.rooms=[];await start();},
   ...forms
 };

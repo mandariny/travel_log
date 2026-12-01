@@ -20,7 +20,10 @@ export function serviceClient() {
 export function appOrigin(request: Request) {
   return new URL(process.env.APP_ORIGIN || request.url).origin;
 }
-export const validInvite = (code: string | null) => code && /^[a-f0-9]{48}$/.test(code) ? code : "";
+export function validInvite(code: string | null) {
+  const normalized = code?.trim().toLowerCase() || "";
+  return /^(?:[a-f0-9]{12}|[a-f0-9]{48})$/.test(normalized) ? normalized : "";
+}
 export async function limit(key: string,max: number) {
   const {data,error} = await serviceClient().rpc("travel_rate_limit",{p_key:key,p_max:max});
   if (error) throw Error(error.message);

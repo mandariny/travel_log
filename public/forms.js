@@ -74,7 +74,7 @@ export function dialogs({state,dialog,api,save,list,openRoom,start,toast,person,
       {submit:'방 만들기'});
   }
   function join() {
-    form('여행방 참여',field('code','초대 코드',state.invite,'text','required')+
+    form('여행방 참여',field('code','방번호 또는 초대 링크',state.invite,'text','required')+
       field('password','방 비밀번호','','password','required autocomplete="off"'),async body=>{
         const room=await api('/api/join',{...body,code:body.code.includes('://')?new URL(body.code).searchParams.get('invite'):body.code});
         state.invite='';history.replaceState(null,'','/');await openRoom(room.id);toast('여행방에 참여했습니다.');
@@ -306,7 +306,7 @@ export function dialogs({state,dialog,api,save,list,openRoom,start,toast,person,
       handlers['kick-'+m.id]=async()=>{if(confirm(m.name+' 님을 내보낼까요?')){await save({action:'kick',target:m.id});settings();}};
       handlers['delegate-'+m.id]=async()=>{if(confirm(m.name+' 님에게 방장을 위임할까요?')){await save({action:'delegate',target:m.id});settings();}};
     }
-    show('멤버 및 설정','<section class="stack"><h3>초대</h3><p class="muted break">'+esc(room.code)+'</p>'+field('inviteLink','초대 링크',invite,'url','readonly')+
+    show('멤버 및 설정','<section class="stack"><h3>초대</h3><p class="muted break">방번호 '+esc(room.code)+'</p>'+field('inviteLink','초대 링크',invite,'url','readonly')+
       '<div class="actions">'+button('링크 복사','copy')+(owner?button('방 비밀번호 변경','password'):'')+'</div></section>'+
       '<section class="stack"><h3>멤버 '+active.length+' / 10</h3>'+active.map(m=>'<div class="setting spread"><span>'+esc(m.name)+(room.owner===m.id?' · 방장':'')+'</span>'+
         (owner && m.id!==state.user.id?'<div class="actions">'+button('방장 위임','delegate-'+m.id)+button('내보내기','kick-'+m.id,'danger')+'</div>':'')+'</div>').join('')+'</section>'+

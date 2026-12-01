@@ -164,13 +164,13 @@ async function route(request:Request,{params}:Context) {
     }
     if (part==="join" && path.length===1 && method==="POST") {
       const input=await body(request);
-      const code=validInvite(typeof input.code==="string"?input.code.trim():null);
-      check(code,"초대 코드를 확인해 주세요.");
+      const code=validInvite(typeof input.code==="string"?input.code:null);
+      check(code,"방번호를 확인해 주세요.");
       const svc=serviceClient();
       const lookup=result(await svc.rpc("travel_join_lookup",{p_code:code,p_mode:user.mode,p_user:user.id})) as {id:string;active:boolean;hash:string}|null;
       if (lookup?.active) return json({id:lookup.id});
       await limit("join:"+user.id,12);await limit("join-ip:"+ip,60);
-      if (!lookup || !matches(input.password,lookup.hash)) return json({error:"초대 코드와 비밀번호를 확인해 주세요."},403);
+      if (!lookup || !matches(input.password,lookup.hash)) return json({error:"방번호와 비밀번호를 확인해 주세요."},403);
       return json({id:result(await svc.rpc("travel_join",{p_room:lookup.id,p_user:user.id,p_hash:lookup.hash,p_name:user.name,p_mode:user.mode}))});
     }
     if (part==="push" && path.length===1 && method==="POST") {
