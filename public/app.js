@@ -1,4 +1,4 @@
-import {drawMap,mapsLink} from './maps.js';
+import {drawMap,hasCoords,mapsLink} from './maps.js';
 import {dialogs} from './forms.js';
 
 const app = document.querySelector('#app');
@@ -65,18 +65,27 @@ const scheduleRows = () => items('schedule').sort((a,b)=>(a.data.utc || '~').loc
 function dayTabs(room) {
   return '<div class="tabs" aria-label="여행 날짜">'+dates(room).map((date,index)=>'<button class="day" data-action="date" data-arg="'+date+'" aria-pressed="'+(date===state.date)+'"><span>Day '+(index+1)+'</span><small>'+short(date)+'</small></button>').join('')+'</div>';
 }
-function scheduleCard(item) {
+function scheduleTime(data) {
+  return clock(data)+(data.endUtc ? '–'+clock({...data,utc:data.endUtc}) : '');
+}
+function scheduleDetails(item) {
   const data=item.data;
-  const until=data.endUtc ? '–'+clock({...data,utc:data.endUtc}) : '';
-  const actual=data.utc && dateIn(data.utc,data.zone);
   const location=[data.place,data.address].filter(Boolean).map(esc).join(' · ');
-  return '<article class="event"><div class="event-time">'+esc(clock(data)+until)+(actual && actual!==data.date?'<small>'+short(actual)+'</small>':'')+
-    (data.utc && data.zone!==state.data.room.zone?'<small class="break">'+esc(data.zone)+'</small>':'')+'</div><div class="panel event-info"><div class="spread">'+
-    '<span class="badge">'+esc(data.type)+'</span>'+action('편집','edit',item.parent || item.id)+'</div><h3>'+esc(data.title)+'</h3>'+
+  const timeZone=data.utc ? ' · '+esc(data.zone) : '';
+  return '<div class="stack schedule-detail"><p class="muted">'+esc(short(data.date)+' · '+scheduleTime(data))+timeZone+'</p>'+
     (location?'<p class="muted">'+location+'</p>':'')+(data.memo?'<p>'+esc(data.memo)+'</p>':'')+
     (data.cost?'<p class="muted">예상 비용 '+esc(data.cost)+' · 정산 별도</p>':'')+
+    (data.place || data.address || data.placeId || hasCoords(data)?'<a href="'+esc(mapsLink(data))+'" target="_blank" rel="noopener">Google 지도에서 열기</a>':'')+
     (data.url?'<a href="'+esc(data.url)+'" target="_blank" rel="noopener">예약 링크</a>':'')+
-    '<small>'+esc(item.authorName)+' · '+showStamp(item.updated,state.data.room.zone)+' 수정'+(item.parent?' · 예약 연결':'')+'</small></div></article>';
+    '<small>'+esc(item.authorName)+' · '+showStamp(item.updated,state.data.room.zone)+' 수정'+(item.parent?' · 예약 연결':'')+'</small></div>';
+}
+function scheduleCard(item) {
+  const {data}=item;
+  const actual=data.utc && dateIn(data.utc,data.zone);
+  return '<article class="event"><div class="event-time">'+esc(scheduleTime(data))+(actual && actual!==data.date?'<small>'+short(actual)+'</small>':'')+
+    (data.utc && data.zone!==state.data.room.zone?'<small class="break">'+esc(data.zone)+'</small>':'')+'</div><div class="panel event-info"><div class="spread">'+
+    '<span class="badge">'+esc(data.type)+'</span>'+action('편집','edit',item.parent || item.id)+'</div>'+
+    '<details class="schedule-expansion" data-schedule-id="'+esc(item.id)+'"><summary>'+esc(data.title)+'</summary>'+scheduleDetails(item)+'</details></div></article>';
 }
 function scheduleScreen(room) {
   const all=scheduleRows();
@@ -93,16 +102,11 @@ function scheduleScreen(room) {
     (selected.length?'<div class="stack">'+timed.map(scheduleCard).join('')+'</div>':empty('등록된 일정이 없어요','이 날짜에 방문하거나 챙길 일을 추가해 보세요.'))+
     (untimed.length?'<h3>시간 미정</h3><div class="stack">'+untimed.map(scheduleCard).join('')+'</div>':'')+'</section>';
 }
-function hasCoords(data) { return data.lat!=null && data.lat!=='' && data.lng!=null && data.lng!==''; }
-const hasLocation = data => hasCoords(data) || Boolean(data.placeId);
+const mapEntries = () => scheduleRows().filter(({data})=>data.date===state.date && hasCoords(data));
 function mapScreen(room) {
-  const selected=scheduleRows().filter(item=>item.data.date===state.date);
-  return '<section class="section"><div class="spread"><h2>장소 지도</h2>'+action('일정 추가','new','schedule')+'</div>'+dayTabs(room)+
-    '<div class="map" id="map" aria-label="일정 장소 지도">'+(selected.some(item=>hasLocation(item.data))?'지도를 불러오는 중…':'이 날짜에 좌표가 저장된 일정이 없어요.')+'</div>'+
-    (selected.length?selected.map(({id,parent,data},index)=>'<article class="panel stack"><div class="spread"><h3><span class="badge">'+(index+1)+'</span> '+esc(data.place || data.title)+'</h3><small>'+esc(clock(data))+'</small></div>'+
-      (data.address?'<p class="muted">'+esc(data.address)+'</p>':'')+'<div class="actions">'+
-      (data.place || data.address || hasLocation(data)?'<a class="btn" target="_blank" rel="noopener" href="'+esc(mapsLink(data))+'">Google 지도에서 열기</a>':'')+
-      (!hasLocation(data)?action('위치 입력','edit',parent || id):'')+'</div></article>').join(''):empty('표시할 장소가 없어요','일정에서 장소나 좌표를 입력하면 여기에서 볼 수 있습니다.'))+'</section>';
+  return '<section class="section"><h2>장소 지도</h2>'+dayTabs(room)+
+    '<div class="map route-map" id="map" role="region" aria-label="일정 장소 지도">'+(mapEntries().length?'지도를 불러오는 중…':'이 날짜에 좌표가 저장된 일정이 없어요.')+'</div>'+
+    '<p class="muted" id="map-status" role="status"></p></section>';
 }
 function moneyScreen(room) {
   const summary=state.data.summary;
@@ -147,7 +151,11 @@ function entry() {
     (state.rooms.length?state.rooms.map(room=>'<article class="panel spread"><div><h3>'+esc(room.title)+'</h3><p class="muted">'+esc(room.destination)+' · '+short(room.start)+'–'+short(room.end)+'</p></div>'+action('열기','room',room.id)+'</article>').join(''):
     empty('참여 중인 여행방이 없어요','새 여행방을 만들거나 받은 방번호로 참여하세요.'))+'</section>';
 }
+let removeMap;
 function render() {
+  removeMap?.();
+  removeMap=undefined;
+  const openSchedules=new Set([...app.querySelectorAll('.schedule-expansion[open]')].map(node=>node.dataset.scheduleId));
   const scroller=app.querySelector('.tabs');
   const oldScroll=scroller?.scrollLeft;
   const room=state.data?.room;
@@ -167,14 +175,16 @@ function render() {
       ({schedule:scheduleScreen,map:mapScreen,money:moneyScreen,packing:packingScreen}[state.tab](room)):entry())+'</main>'+
     (room?'<nav class="nav" aria-label="주요 메뉴"><div class="nav-inner">'+Object.entries(names).map(([key,label])=>'<button data-action="tab" data-arg="'+key+'" '+(state.tab===key?'aria-current="page"':'')+'>'+icon(key)+label+'</button>').join('')+'</div></nav>':'');
   const newTabs=app.querySelector('.tabs');
+  for (const node of app.querySelectorAll('.schedule-expansion')) node.open=openSchedules.has(node.dataset.scheduleId);
   if (newTabs) {
     if (oldScroll != null) newTabs.scrollLeft=oldScroll;
     else newTabs.querySelector('[aria-pressed=true]')?.scrollIntoView({block:'nearest',inline:'nearest'});
   }
   const map=app.querySelector('#map');
   if (map) {
-    const pins=scheduleRows().filter(item=>item.data.date===state.date).map((item,index)=>({item,index:index+1})).filter(({item})=>hasLocation(item.data));
-    if (pins.length) drawMap(map,pins,state.config,clock);
+    const entries=mapEntries();
+    if (entries.length) drawMap(map,entries,item=>'<h3>'+esc(item.data.title)+'</h3>'+scheduleDetails(item),app.querySelector('#map-status'))
+      .then(dispose=>{if (map.isConnected) removeMap=dispose;else dispose?.();});
   }
 }
 let request = 0;

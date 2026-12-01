@@ -1,5 +1,6 @@
 import type {Metadata} from "next";
 import type {ReactNode} from "react";
+import "leaflet/dist/leaflet.css";
 import "../public/style.css";
 
 export const metadata: Metadata = {title: process.env.APP_NAME || "여행방"};

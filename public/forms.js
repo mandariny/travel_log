@@ -1,5 +1,5 @@
 import {esc} from './app.js';
-import {searchPlaces} from './maps.js';
+import {mapsLink,parseCoordinates,pickGoogleCoordinates,searchPlaces} from './maps.js';
 
 const field = (key,label,value='',type='text',attr='')=>'<label class="field">'+label+'<input name="'+key+'" type="'+type+'" value="'+esc(value)+'" '+attr+'></label>';
 const textarea = (key,label,value)=>'<label class="field">'+label+'<textarea name="'+key+'" rows="2">'+esc(value)+'</textarea></label>';
@@ -96,10 +96,46 @@ export function dialogs({state,dialog,api,save,list,openRoom,start,toast,person,
         grid(at('start','시작 일시 · '+esc(room.zone),data.start),at('end','종료 일시 · '+esc(room.zone),data.end))+
         field('place','장소명',data.place)+field('address','주소',data.address)+
         (state.config.mapsKey?'<div class="stack"><div class="actions">'+button('Google 장소 검색','find')+'</div><div id="place-results" class="stack" aria-live="polite"></div></div>':'')+
+        '<fieldset class="stack"><legend>지도 좌표</legend><div class="actions"><a class="btn" target="_blank" rel="noopener" href="'+esc(mapsLink({...data,title:data.title || room.destination}))+'">Google 지도 열기</a>'+
+        (state.config.mapsKey?button('Google 지도에서 좌표 선택','pick-coords'):'')+'</div>'+
+        '<div class="map google-picker" hidden aria-label="좌표를 선택할 Google 지도"></div>'+
+        field('coordinatePair','Google 지도에서 복사한 위도, 경도','','text','placeholder="37.5665, 126.9780" autocomplete="off"')+
+        '<div class="actions">'+button('좌표 적용','apply-coords')+'</div><p class="muted" data-coordinate-status role="status"></p>'+
         grid(field('lat','위도',data.lat,'number','step="any" min="-90" max="90"'),field('lng','경도',data.lng,'number','step="any" min="-180" max="180"'))+
-        (data.placeId?'<p class="muted">Google Maps 장소 연결됨</p>':'')+'<input name="placeId" type="hidden" value="'+esc(data.placeId)+'">'+note(data)+link(data)+field('cost','예상 비용 · 정산 별도',data.cost)+
+        '</fieldset>'+(data.placeId?'<p class="muted">Google Maps 장소 연결됨</p>':'')+'<input name="placeId" type="hidden" value="'+esc(data.placeId)+'">'+note(data)+link(data)+field('cost','예상 비용 · 정산 별도',data.cost)+
         '<p id="overlap" class="muted" role="status"></p>';
       prepare=element=>{
+        const {lat,lng,placeId,coordinatePair}=element.elements;
+        const coordinateStatus=element.querySelector('[data-coordinate-status]');
+        const setCoordinates=({lat:latitude,lng:longitude})=>{
+          lat.value=String(latitude);lng.value=String(longitude);placeId.value='';coordinatePair.value='';
+          coordinateStatus.textContent='좌표를 입력했습니다. 일정을 저장하면 지도에 표시됩니다.';
+        };
+        const applyCoordinates=()=>{
+          const coordinates=parseCoordinates(coordinatePair.value);
+          if (!coordinates) {coordinateStatus.textContent='위도, 경도 형식의 좌표를 확인해 주세요.';return false;}
+          setCoordinates(coordinates);
+          return true;
+        };
+        element.querySelector('[data-dialog=apply-coords]').onclick=applyCoordinates;
+        coordinatePair.addEventListener('keydown',event=>{
+          if (event.key==='Enter') {event.preventDefault();applyCoordinates();}
+        });
+        element.addEventListener('submit',event=>{
+          if (coordinatePair.value.trim() && !applyCoordinates()) {
+            event.stopImmediatePropagation();event.preventDefault();coordinatePair.focus();
+          }
+        },true);
+        const pick=element.querySelector('[data-dialog=pick-coords]');
+        if (pick) pick.onclick=async()=>{
+          const node=element.querySelector('.google-picker');
+          if (!node.hidden) {node.hidden=true;return;}
+          node.hidden=false;
+          if (node.classList.contains('ready')) return;
+          node.textContent='Google 지도를 불러오는 중…';
+          try {await pickGoogleCoordinates(node,{lat:lat.value,lng:lng.value},state.config,setCoordinates);}
+          catch {node.textContent='Google 지도를 불러오지 못했습니다. 좌표를 붙여넣거나 직접 입력해 주세요.';}
+        };
         function overlap() {
           const v=val(element);
           const peers=items('schedule').filter(row=>row.id!==id && row.data.utc).map(({data})=>{
@@ -128,9 +164,10 @@ export function dialogs({state,dialog,api,save,list,openRoom,start,toast,person,
               const option=document.createElement('button');
               option.type='button';option.className='btn';option.textContent=place.place+' · '+place.address;
               option.onclick=()=>{
-                element.elements.placeId.value=place.placeId;
-                element.elements.lat.value='';element.elements.lng.value='';
-                results.textContent='장소를 연결했습니다. 저장하면 지도에서 해당 장소의 최신 위치를 불러옵니다.';
+                if ((lat.value || lng.value) && !confirm('기존 좌표를 지우고 Google 장소를 연결할까요?')) return;
+                placeId.value=place.placeId;
+                lat.value='';lng.value='';
+                results.textContent='장소 링크를 연결했습니다. 지도 탭에도 표시하려면 좌표를 입력해 주세요.';
               };
               results.append(option);
             }

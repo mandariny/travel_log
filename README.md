@@ -30,7 +30,9 @@
 
 ## 지도 및 장소 검색
 
-Google Cloud에서 Maps JavaScript API와 Places API (New)를 활성화합니다. 지도에 JavaScript Map ID를 발급하고 키에 웹사이트 리퍼러 및 API 제한을 적용합니다. 사용량과 비용은 Google Cloud의 할당량·결제 설정에서 관리합니다. 좌표는 직접 저장할 수 있습니다. Google 검색 결과는 장소 ID를 저장하고, 지도 사용 시 최신 좌표를 불러옵니다. 키가 없거나 지도 요청이 실패해도 장소 목록과 Google 지도 링크를 이용할 수 있습니다. [지도 마커](https://developers.google.com/maps/documentation/javascript/advanced-markers/add-marker) · [장소 검색](https://developers.google.com/maps/documentation/javascript/place-search) · [Places 데이터 정책](https://developers.google.com/maps/documentation/places/web-service/policies)
+지도 탭은 Leaflet과 OpenStreetMap 타일을 사용합니다. 선택한 날짜의 좌표가 있는 일정에 시간순으로 번호를 붙이고 연결합니다. 번호를 누르면 일정 상세가 열리고 연결선을 누르면 Google 지도의 해당 구간 길찾기가 열립니다. 일정 편집에서 Google 지도에서 복사한 위도·경도를 붙여넣거나 직접 입력한 뒤 저장할 수 있습니다. [OpenStreetMap 타일 이용 정책](https://operations.osmfoundation.org/policies/tiles/) · [Google 지도 링크](https://developers.google.com/maps/documentation/urls/get-started)
+
+일정 폼 안에서 Google 지도를 눌러 좌표를 선택하려면 Maps JavaScript API를, Google 장소를 검색하려면 Places API (New)를 활성화합니다. `GOOGLE_MAPS_KEY`에 웹사이트 리퍼러와 API 제한을 적용하고 Google Cloud에서 할당량과 비용을 관리합니다. 장소 검색으로 연결한 장소 ID는 Google 지도 링크에 사용합니다. [지도 클릭으로 좌표 읽기](https://developers.google.com/maps/documentation/javascript/examples/event-click-latlng) · [장소 검색](https://developers.google.com/maps/documentation/javascript/place-search)
 
 ## Supabase 및 Vercel 배포
 

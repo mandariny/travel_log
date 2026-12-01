@@ -5,12 +5,14 @@ import {createBrowserClient} from "@supabase/ssr";
 
 declare global {
   interface Window {
+    travelMapLibrary?: () => Promise<typeof import("leaflet")>;
     travelSubscribe?: (room: string, refresh: () => void) => () => void;
   }
 }
 
 export function TravelApp() {
   useEffect(() => {
+    window.travelMapLibrary = () => import("leaflet");
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
     const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
     if (url && key) {
