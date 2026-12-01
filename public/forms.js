@@ -74,9 +74,13 @@ export function dialogs({state,dialog,api,save,list,openRoom,start,toast,person,
       {submit:'방 만들기'});
   }
   function join() {
-    form('여행방 참여',field('code','방번호 또는 초대 링크',state.invite,'text','required')+
-      field('password','방 비밀번호','','password','required autocomplete="off"'),async body=>{
-        const room=await api('/api/join',{...body,code:body.code.includes('://')?new URL(body.code).searchParams.get('invite'):body.code});
+    if (!state.invite) return;
+    if (!/^[a-f0-9]{64}$/.test(state.invite)) {
+      show('여행방 참여','<p>사용할 수 없는 초대 링크입니다. 방장에게 새 링크를 요청해 주세요.</p>');
+      return;
+    }
+    form('여행방 참여',field('password','방 비밀번호','','password','required autocomplete="off"'),async body=>{
+        const room=await api('/api/join',{...body,invite:state.invite});
         state.invite='';history.replaceState(null,'','/');await openRoom(room.id);toast('여행방에 참여했습니다.');
       },{submit:'참여하기'});
   }
@@ -317,9 +321,21 @@ export function dialogs({state,dialog,api,save,list,openRoom,start,toast,person,
   function settings() {
     const view=state.data,room=view.room;
     const owner=room.owner===state.user.id;
-    const invite=new URL('/?invite='+room.code,location.origin).href;
     const handlers={
-      copy:async()=>{await navigator.clipboard.writeText(invite);toast('초대 링크를 복사했습니다.');},
+      invite:async()=>{
+        const result=await api('/api/rooms/'+room.id+'/invite',{});
+        if (state.data?.room.id!==room.id || !dialog.open) return;
+        const link=dialog.querySelector('[name=inviteLink]');
+        if (!link) return;
+        link.value=result.link;
+        link.closest('section').hidden=false;
+        toast('초대 링크를 만들었습니다.');
+      },
+      copy:async()=>{
+        const link=dialog.querySelector('[name=inviteLink]');
+        try {await navigator.clipboard.writeText(link.value);toast('초대 링크를 복사했습니다.');}
+        catch {link.focus();link.select();throw Error('선택된 링크를 직접 복사해 주세요.');}
+      },
       password:()=>form('방 비밀번호 변경',field('password','새 비밀번호','','password','required minlength="6" maxlength="128"'),
         data=>save({action:'password',...data})),
       leave:async()=>{if(confirm('여행방에서 탈퇴할까요? 기존 정산 이력은 보존됩니다.')){await save({action:'leave'},'탈퇴했습니다.');dialog.close();}},
@@ -343,8 +359,9 @@ export function dialogs({state,dialog,api,save,list,openRoom,start,toast,person,
       handlers['kick-'+m.id]=async()=>{if(confirm(m.name+' 님을 내보낼까요?')){await save({action:'kick',target:m.id});settings();}};
       handlers['delegate-'+m.id]=async()=>{if(confirm(m.name+' 님에게 방장을 위임할까요?')){await save({action:'delegate',target:m.id});settings();}};
     }
-    show('멤버 및 설정','<section class="stack"><h3>초대</h3><p class="muted break">방번호 '+esc(room.code)+'</p>'+field('inviteLink','초대 링크',invite,'url','readonly')+
-      '<div class="actions">'+button('링크 복사','copy')+(owner?button('방 비밀번호 변경','password'):'')+'</div></section>'+
+    show('멤버 및 설정',(owner?'<section class="stack"><h3>초대</h3><p class="muted">링크 하나로 한 명을 초대할 수 있습니다. 링크는 24시간 동안 유효하며 참여할 때 방 비밀번호가 필요합니다.</p>'+
+      '<div class="actions">'+button('초대 링크 만들기','invite')+button('방 비밀번호 변경','password')+'</div>'+
+      '<section class="stack" hidden>'+field('inviteLink','초대 링크','','url','readonly')+'<div>'+button('링크 복사','copy')+'</div></section></section>':'')+
       '<section class="stack"><h3>멤버 '+active.length+' / 10</h3>'+active.map(m=>'<div class="setting spread"><span>'+esc(m.name)+(room.owner===m.id?' · 방장':'')+'</span>'+
         (owner && m.id!==state.user.id?'<div class="actions">'+button('방장 위임','delegate-'+m.id)+button('내보내기','kick-'+m.id,'danger')+'</div>':'')+'</div>').join('')+'</section>'+
       '<section class="stack"><h3>내 알림 설정</h3><div class="actions">'+button(view.notify?'방 알림 끄기':'방 알림 켜기','notify')+

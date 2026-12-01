@@ -2,6 +2,8 @@
 
 최대 10명이 함께 사용하는 한국어 여행 관리 앱입니다. Node.js 24, Next.js App Router와 TypeScript, Supabase PostgreSQL·Auth·Storage·Realtime을 사용합니다. 화면의 서비스 이름은 `APP_NAME`으로 바꿀 수 있습니다.
 
+방장은 **멤버 및 설정 → 초대 링크 만들기**에서 새 멤버를 초대합니다. 링크 하나로 한 명이 참여할 수 있으며, 링크는 발급 후 24시간 동안 유효합니다. 초대받은 사람은 로그인하고 방 비밀번호를 입력합니다. 방장을 위임하면 이전 방장이 발급한 링크는 폐기됩니다.
+
 ## 로컬 실행
 
 1. Node.js 24와 npm을 준비합니다. 자체 로컬 Supabase를 사용하려면 Supabase CLI와 실행 중인 Docker가 필요합니다.
@@ -25,7 +27,7 @@
 
 1. Google Cloud OAuth 웹 애플리케이션을 만들고 승인된 리디렉션 URI에 `https://<project-ref>.supabase.co/auth/v1/callback`을 등록합니다. 커스텀 Supabase 도메인을 쓰면 Google 공급자 설정 화면에 표시된 콜백 주소를 등록합니다.
 2. Supabase Authentication의 Google 공급자 설정에 Google Client ID와 Client Secret을 입력합니다. Google이 테스트 공개 범위라면 테스트 계정도 등록합니다.
-3. Supabase Authentication → URL Configuration의 Site URL에 운영 웹앱 주소를 입력합니다. Redirect URLs에 `https://<app-domain>/auth/callback` 및 개발용 `http://localhost:3000/auth/callback`을 등록합니다. 프리뷰는 필요한 도메인만 추가합니다. 앱은 콜백에 초대 코드 쿼리를 포함할 수 있습니다.
+3. Supabase Authentication → URL Configuration의 Site URL에 운영 웹앱 주소를 입력합니다. Redirect URLs에 `https://<app-domain>/auth/callback` 및 개발용 `http://localhost:3000/auth/callback`을 등록합니다. 프리뷰는 필요한 도메인만 추가합니다. 앱은 콜백에 초대 링크의 토큰을 전달합니다.
 4. Vercel 또는 `.env.local`에서 `GOOGLE_AUTH_ENABLED=1`을 설정합니다. Google OAuth 서버 자체를 로컬 Supabase에 연결할 때는 Google에 `http://127.0.0.1:54321/auth/v1/callback`도 등록하고 로컬 Supabase의 Google 공급자 구성을 추가합니다. [Supabase Google 로그인](https://supabase.com/docs/guides/auth/social-sign-in/auth-google)
 
 ## 지도 및 장소 검색

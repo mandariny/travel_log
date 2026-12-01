@@ -1,6 +1,7 @@
 // Execute only against an isolated, disposable local Supabase project.
 import {createClient} from '@supabase/supabase-js';
 import assert from 'node:assert/strict';
+import {randomBytes} from 'node:crypto';
 
 const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const key = process.env.SUPABASE_SECRET_KEY;
@@ -16,8 +17,14 @@ for (let i=0;i<12;i++) {
 }
 const id=result(await service.rpc('travel_create',{p_user:users[0],p_name:'방장',p_mode:'demo',p_hash:'test-hash',
   p_room:{title:'동시 참여 테스트',destination:'서울',start:'2026-12-01',end:'2026-12-03',zone:'Asia/Seoul',currency:'KRW'}}));
-const responses=await Promise.all(users.slice(1).map(p_user=>service.rpc('travel_join',{
-  p_room:id,p_user,p_name:'친구',p_hash:'test-hash',p_mode:'demo'
+const invites=[];
+for (const p_user of users.slice(1)) {
+  const p_token_hash=randomBytes(32).toString('hex');
+  result(await service.rpc('travel_invite_issue',{p_room:id,p_user:users[0],p_token_hash}));
+  invites.push({p_user,p_token_hash});
+}
+const responses=await Promise.all(invites.map(invite=>service.rpc('travel_invite_accept',{
+  p_room:id,...invite,p_name:'친구',p_hash:'test-hash',p_mode:'demo'
 })));
 assert.equal(responses.filter(row=>!row.error).length,9);
 assert.equal(responses.filter(row=>row.error?.code==='PT409').length,2);

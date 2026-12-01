@@ -1,4 +1,5 @@
 import {NextResponse} from "next/server";
+import {createHash,randomBytes} from "node:crypto";
 import {appOrigin,configured,demoEnabled,limit,serviceClient,sessionClient,validInvite} from "../../../lib/supabase";
 import {uuid,type Item,type Member,type Room,type Viewer} from "../../../lib/model";
 import {clean,password,matches,mutation} from "../../../lib/validation";
@@ -9,6 +10,8 @@ type Context={params:Promise<{path:string[]}>};
 const json=(value:unknown,status=200)=>NextResponse.json(value,{status,headers:{"Cache-Control":"no-store"}});
 const notFound=()=>json({error:"페이지를 찾을 수 없습니다."},404);
 const slug=(value:unknown)=>typeof value==="string" && /^[a-zA-Z0-9_-]{12,100}$/.test(value);
+const roomFields="id,owner,mode,title,destination,start,end,zone,currency,revision";
+const inviteHash=(token:string)=>createHash("sha256").update(token).digest("hex");
 function fail(error:unknown) {
   const e=error as {status?:number;code?:string;message?:string};
   const db=/^PT(\d{3})$/.exec(e.code || "");
@@ -44,7 +47,7 @@ async function requireRoom(client:Client,id:string,user:Viewer):Promise<Room> {
   check(uuid(id),"여행방 식별자를 확인해 주세요.");
   const membership=result(await client.from("members").select("active").eq("room",id).eq("user_id",user.id).eq("active",true).maybeSingle());
   check(membership,"여행방에 접근할 권한이 없습니다.",403);
-  const room=result(await client.from("rooms").select("*").eq("id",id).maybeSingle()) as Room|null;
+  const room=result(await client.from("rooms").select(roomFields).eq("id",id).maybeSingle()) as Room|null;
   if (!room) throw Object.assign(Error("여행방에 접근할 권한이 없습니다."),{status:403});
   return room;
 }
@@ -150,7 +153,7 @@ async function route(request:Request,{params}:Context) {
       await client.auth.signOut({scope:"local"});return json({ok:true});
     }
     if (part==="rooms" && path.length===1) {
-      if (!isWrite) return json(result(await client.from("rooms").select("*").order("start",{ascending:false})));
+      if (!isWrite) return json(result(await client.from("rooms").select(roomFields).order("start",{ascending:false})));
       if (method!=="POST") return notFound();
       await limit("create:"+user.id,20);
       const input=await body(request);
@@ -164,14 +167,26 @@ async function route(request:Request,{params}:Context) {
     }
     if (part==="join" && path.length===1 && method==="POST") {
       const input=await body(request);
-      const code=validInvite(typeof input.code==="string"?input.code:null);
-      check(code,"방번호를 확인해 주세요.");
-      const svc=serviceClient();
-      const lookup=result(await svc.rpc("travel_join_lookup",{p_code:code,p_mode:user.mode,p_user:user.id})) as {id:string;active:boolean;hash:string}|null;
-      if (lookup?.active) return json({id:lookup.id});
+      const token=validInvite(typeof input.invite==="string"?input.invite:null);
+      check(token,"방장에게 받은 초대 링크를 열어 주세요.");
       await limit("join:"+user.id,12);await limit("join-ip:"+ip,60);
-      if (!lookup || !matches(input.password,lookup.hash)) return json({error:"방번호와 비밀번호를 확인해 주세요."},403);
-      return json({id:result(await svc.rpc("travel_join",{p_room:lookup.id,p_user:user.id,p_hash:lookup.hash,p_name:user.name,p_mode:user.mode}))});
+      const svc=serviceClient();
+      const hash=inviteHash(token);
+      const lookup=result(await svc.rpc("travel_invite_lookup",{p_token_hash:hash,p_mode:user.mode,p_user:user.id})) as {id:string;active:boolean;hash:string}|null;
+      if (!lookup) return json({error:"사용할 수 없는 초대 링크입니다. 방장에게 새 링크를 요청해 주세요."},403);
+      if (lookup.active) return json({id:lookup.id});
+      if (!matches(input.password,lookup.hash)) return json({error:"방 비밀번호를 확인해 주세요."},403);
+      return json({id:result(await svc.rpc("travel_invite_accept",{p_room:lookup.id,p_user:user.id,p_hash:lookup.hash,p_name:user.name,p_mode:user.mode,p_token_hash:hash}))});
+    }
+    if (part==="rooms" && id && path.length===3 && path[2]==="invite" && method==="POST") {
+      const room=await requireRoom(client,id,user);
+      check(room.owner===user.id,"방장만 초대 링크를 만들 수 있습니다.",403);
+      await limit("invite:"+user.id,30);
+      const token=randomBytes(32).toString("hex");
+      result(await serviceClient().rpc("travel_invite_issue",{p_room:id,p_user:user.id,p_token_hash:inviteHash(token)}));
+      const link=new URL("/",appOrigin(request));
+      link.searchParams.set("invite",token);
+      return json({link:link.href},201);
     }
     if (part==="push" && path.length===1 && method==="POST") {
       check(user.mode==="google" && config.pushKey,"웹 푸시가 설정되지 않았습니다.",503);
