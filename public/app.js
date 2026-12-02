@@ -200,7 +200,7 @@ async function refresh(force=false) {
     const failed=state.warning;
     const loading=state.loading;
     state.warning='';state.loading=false;state.data=data;
-    if (!state.date) {
+    if (!state.date || state.date<data.room.start || state.date>data.room.end) {
       const today=dateIn(Date.now(),data.room.zone);
       state.date=today>=data.room.start && today<=data.room.end?today:data.room.start;
     }

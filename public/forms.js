@@ -377,6 +377,8 @@ export function dialogs({state,dialog,api,save,list,openRoom,start,toast,person,
       },
       password:()=>form('방 비밀번호 변경',field('password','새 비밀번호','','password','required minlength="6" maxlength="128"'),
         data=>save({action:'password',...data})),
+      dates:()=>form('여행 기간 변경',grid(dateField('start','시작일',room.start),dateField('end','종료일',room.end)),
+        data=>save({action:'dates',...data,previousStart:room.start,previousEnd:room.end},'여행 기간을 변경했습니다.')),
       leave:async()=>{if(confirm('여행방에서 탈퇴할까요? 기존 정산 이력은 보존됩니다.')){await save({action:'leave'},'탈퇴했습니다.');dialog.close();}},
       notify:async()=>{await save({action:'notify',enabled:!view.notify});settings();},
       push:async()=>{
@@ -398,7 +400,9 @@ export function dialogs({state,dialog,api,save,list,openRoom,start,toast,person,
       handlers['kick-'+m.id]=async()=>{if(confirm(m.name+' 님을 내보낼까요?')){await save({action:'kick',target:m.id});settings();}};
       handlers['delegate-'+m.id]=async()=>{if(confirm(m.name+' 님에게 방장을 위임할까요?')){await save({action:'delegate',target:m.id});settings();}};
     }
-    show('멤버 및 설정',(owner?'<section class="stack"><h3>초대</h3><p class="muted">링크 하나로 한 명을 초대할 수 있습니다. 링크는 24시간 동안 유효하며 참여할 때 방 비밀번호가 필요합니다.</p>'+
+    show('멤버 및 설정','<section class="stack"><h3>여행 기간</h3><div class="spread"><p>'+esc(room.start+' – '+room.end)+'</p>'+
+      (owner?button('여행 기간 변경','dates'):'')+'</div></section>'+
+      (owner?'<section class="stack"><h3>초대</h3><p class="muted">링크 하나로 한 명을 초대할 수 있습니다. 링크는 24시간 동안 유효하며 참여할 때 방 비밀번호가 필요합니다.</p>'+
       '<div class="actions">'+button('초대 링크 만들기','invite')+button('방 비밀번호 변경','password')+'</div>'+
       '<section class="stack" hidden>'+field('inviteLink','초대 링크','','url','readonly')+'<div>'+button('링크 복사','copy')+'</div></section></section>':'')+
       '<section class="stack"><h3>멤버 '+active.length+' / 10</h3>'+active.map(m=>'<div class="setting spread"><span>'+esc(m.name)+(room.owner===m.id?' · 방장':'')+'</span>'+

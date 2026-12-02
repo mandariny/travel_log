@@ -218,6 +218,15 @@ async function route(request:Request,{params}:Context) {
     if (!isWrite) return json(await readRoom(client,room,user));
     if (method!=="POST") return notFound();
     const input=await body(request);
+    if (input.action==="dates") {
+      check(room.owner===user.id,"방장만 여행 기간을 변경할 수 있습니다.",403);
+      const start=day(input.start),end=day(input.end);
+      check(end>=start && Date.parse(end)-Date.parse(start)<=365*86400000,
+        "종료일은 시작일 이후여야 하며, 여행 기간은 최대 366일입니다.");
+      result(await serviceClient().rpc("travel_set_dates",{p_room:id,p_user:user.id,p_start:start,p_end:end,
+        p_previous_start:day(input.previousStart),p_previous_end:day(input.previousEnd)}));
+      return json({ok:true});
+    }
     const old=input.action==="item" && uuid(input.id)?
       result(await client.from("items").select("*").eq("room",id).eq("id",input.id).maybeSingle()) as Item|null:null;
     const roster=await memberList(client,id);
