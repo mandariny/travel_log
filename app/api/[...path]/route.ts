@@ -1,5 +1,6 @@
 import {NextResponse} from "next/server";
 import {createHash,randomBytes} from "node:crypto";
+import {searchPlaces} from "../../../lib/place-search";
 import {appOrigin,configured,demoEnabled,limit,serviceClient,sessionClient,validInvite} from "../../../lib/supabase";
 import {uuid,type Item,type Member,type Room,type Viewer} from "../../../lib/model";
 import {clean,password,matches,mutation} from "../../../lib/validation";
@@ -130,7 +131,7 @@ async function route(request:Request,{params}:Context) {
     if (isWrite) check(request.headers.get("origin")===appOrigin(request),"요청 출처를 확인할 수 없습니다.",403);
     const ready=configured();
     const config={name:process.env.APP_NAME || "여행방",demo:ready && demoEnabled(),oauth:ready && process.env.GOOGLE_AUTH_ENABLED==="1",
-      mapsKey:process.env.GOOGLE_MAPS_KEY || "",mapId:process.env.GOOGLE_MAP_ID || "",pushKey:process.env.VAPID_PUBLIC_KEY || ""};
+      pushKey:process.env.VAPID_PUBLIC_KEY || ""};
     const client=ready?await sessionClient():null;
     const identity=client && (await client.auth.getUser()).data.user;
     const user:Viewer|null=identity && (identity.is_anonymous ? demoEnabled() : identity.identities?.some(account=>account.provider==="google"))?{
@@ -187,6 +188,13 @@ async function route(request:Request,{params}:Context) {
       const link=new URL("/",appOrigin(request));
       link.searchParams.set("invite",token);
       return json({link:link.href},201);
+    }
+    if (part==="rooms" && id && path.length===3 && path[2]==="places" && method==="POST") {
+      await requireRoom(client,id,user);
+      const input=await body(request);
+      const query=clean(input.query,"검색어",160).replace(/\s+/g," ");
+      await limit("place-search:"+user.id,40);
+      return json(await searchPlaces(query,appOrigin(request)));
     }
     if (part==="push" && path.length===1 && method==="POST") {
       check(user.mode==="google" && config.pushKey,"웹 푸시가 설정되지 않았습니다.",503);

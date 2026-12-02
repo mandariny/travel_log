@@ -20,7 +20,7 @@
 | `SUPABASE_SECRET_KEY` | 서버 전용 secret 키. 로컬은 service_role 키 사용 가능 |
 | `GOOGLE_AUTH_ENABLED` | Supabase Google 공급자와 리디렉션 설정 완료 후 `1` |
 | `DEMO_MODE` | 개발용 익명 로그인. 운영은 `0` |
-| `GOOGLE_MAPS_KEY`, `GOOGLE_MAP_ID` | Maps 브라우저 키와 JavaScript 지도 ID |
+| `OSM_GEOCODER_URL` | 선택 사항. Nominatim 호환 HTTPS 검색 엔드포인트. 기본값은 공용 Nominatim |
 | `VAPID_PUBLIC_KEY` | Edge Function과 일치하는 브라우저 알림 공개 키 |
 
 ## Google 로그인
@@ -32,9 +32,9 @@
 
 ## 지도 및 장소 검색
 
-지도 탭은 Leaflet과 OpenStreetMap 타일을 사용합니다. 선택한 날짜의 좌표가 있는 일정에 시간순으로 번호를 붙이고 연결합니다. 번호를 누르면 일정 상세가 열리고 연결선을 누르면 Google 지도의 해당 구간 길찾기가 열립니다. 일정 편집에서 Google 지도에서 복사한 위도·경도를 붙여넣거나 직접 입력한 뒤 저장할 수 있습니다. [OpenStreetMap 타일 이용 정책](https://operations.osmfoundation.org/policies/tiles/) · [Google 지도 링크](https://developers.google.com/maps/documentation/urls/get-started)
+일정 편집에서 공개 장소명이나 주소를 검색하고 결과를 선택하면 지도에 핀이 표시되고 좌표가 입력됩니다. 지도에서 직접 지점을 찍거나 좌표를 입력할 수도 있습니다. 지도 탭에서는 좌표가 있는 일정을 시간순으로 연결합니다. 일정 상세의 Google 지도 링크와 연결선의 길찾기는 저장된 좌표를 사용합니다. [OpenStreetMap 타일 이용 정책](https://operations.osmfoundation.org/policies/tiles/) · [Google 지도 링크](https://developers.google.com/maps/documentation/urls/get-started)
 
-일정 폼 안에서 Google 지도를 눌러 좌표를 선택하려면 Maps JavaScript API를, Google 장소를 검색하려면 Places API (New)를 활성화합니다. `GOOGLE_MAPS_KEY`에 웹사이트 리퍼러와 API 제한을 적용하고 Google Cloud에서 할당량과 비용을 관리합니다. 장소 검색으로 연결한 장소 ID는 Google 지도 링크에 사용합니다. [지도 클릭으로 좌표 읽기](https://developers.google.com/maps/documentation/javascript/examples/event-click-latlng) · [장소 검색](https://developers.google.com/maps/documentation/javascript/place-search)
+장소 검색은 로그인한 멤버가 검색 버튼을 누를 때 Nominatim을 호출합니다. Supabase에서 앱 전체의 외부 요청을 한 번에 하나로 제한하고, 요청이 끝난 뒤 1초를 기다리며, 결과를 7일간 캐시합니다. 검색어는 검색 제공자에 전달되므로 공개 장소 정보만 입력합니다. 검색 서버를 바꿀 때는 `OSM_GEOCODER_URL`에 Nominatim 호환 HTTPS 검색 주소를 설정합니다. [Nominatim 공용 서버 이용 정책](https://operations.osmfoundation.org/policies/nominatim/)
 
 ## Supabase 및 Vercel 배포
 

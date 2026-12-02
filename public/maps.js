@@ -1,25 +1,3 @@
-let loading;
-export function googleMaps(config) {
-  if (!config.mapsKey) return Promise.reject(Error('Google 지도 설정이 필요합니다.'));
-  if (!loading) loading = new Promise((resolve,reject) => {
-    const script = document.createElement('script');
-    const timeout = setTimeout(()=>reject(Error('지도 요청 시간이 초과되었습니다.')),12000);
-    window.travelMapReady = () => {clearTimeout(timeout);resolve(window.google.maps);};
-    window.gm_authFailure = () => {
-      clearTimeout(timeout);
-      document.querySelectorAll('.google-picker').forEach(node=>{
-        node.classList.remove('ready');node.textContent='Google 지도 인증에 실패했습니다. 좌표를 붙여넣거나 직접 입력해 주세요.';
-      });
-      reject(Error('Google 지도 인증에 실패했습니다.'));
-    };
-    script.onerror = () => {clearTimeout(timeout);reject(Error('Google 지도 연결에 실패했습니다.'));};
-    script.src = 'https://maps.googleapis.com/maps/api/js?'+new URLSearchParams({
-      key:config.mapsKey,callback:'travelMapReady',loading:'async',language:'ko',v:'weekly'
-    });
-    document.head.append(script);
-  });
-  return loading;
-}
 export function hasCoords({lat,lng}) {
   return [lat,lng].every((value,index)=>value != null && String(value).trim()!=='' &&
     Number.isFinite(Number(value)) && Math.abs(Number(value))<=[90,180][index]);
@@ -32,12 +10,18 @@ export function parseCoordinates(text) {
 }
 const coordinatePair = ({lat,lng}) => lat+','+lng;
 export function mapsLink(data) {
-  const params = new URLSearchParams({api:'1',query:hasCoords(data) ? coordinatePair(data) : [data.place,data.address].filter(Boolean).join(' ') || data.title});
-  if (data.placeId) params.set('query_place_id',data.placeId);
+  const coords=hasCoords(data);
+  const params = new URLSearchParams({api:'1',query:coords ? coordinatePair(data) : [data.place,data.address].filter(Boolean).join(' ') || data.title});
+  if (!coords && data.placeId) params.set('query_place_id',data.placeId);
   return 'https://www.google.com/maps/search/?'+params;
 }
 export function directionsLink(from,to) {
   return 'https://www.google.com/maps/dir/?'+new URLSearchParams({api:'1',origin:coordinatePair(from),destination:coordinatePair(to)});
+}
+function addTiles(leaflet,map,onError) {
+  leaflet.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{
+    attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> 기여자'
+  }).on('tileerror',onError).addTo(map);
 }
 export async function drawMap(node,entries,details,status) {
   let map;
@@ -47,15 +31,11 @@ export async function drawMap(node,entries,details,status) {
     node.textContent = '';
     node.classList.add('ready');
     map = leaflet.map(node,{scrollWheelZoom:false,maxZoom:19});
-    const tiles = leaflet.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{
-      attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> 기여자'
-    });
-    tiles.on('tileerror',()=>{status.textContent='배경 지도를 불러오지 못했습니다. 번호와 연결선은 사용할 수 있습니다.';});
     const points=entries.map(({data})=>[Number(data.lat),Number(data.lng)]);
     // Keep routes crossing the date line on the short side of the map.
     for (let i=1;i<points.length;i++) points[i][1]+=360*Math.round((points[i-1][1]-points[i][1])/360);
     map.fitBounds(points,{padding:[35,35],maxZoom:15});
-    tiles.addTo(map);
+    addTiles(leaflet,map,()=>{status.textContent='배경 지도를 불러오지 못했습니다. 번호와 연결선은 사용할 수 있습니다.';});
     for (let i=1;i<points.length;i++) {
       const segment=[points[i-1],points[i]];
       if (segment[0][0]===segment[1][0] && segment[0][1]===segment[1][1]) continue;
@@ -90,28 +70,26 @@ export async function drawMap(node,entries,details,status) {
     node.textContent = '지도를 불러오지 못했습니다. 날짜나 탭을 다시 선택해 주세요.';
   }
 }
-export async function pickGoogleCoordinates(node,current,config,select) {
-  const api=await googleMaps(config);
-  const {Map,InfoWindow}=await api.importLibrary('maps');
+export async function pickCoordinates(node,current,select,onTileError) {
+  const leaflet=await window.travelMapLibrary();
   if (!node.isConnected) return;
-  const center=hasCoords(current)?{lat:Number(current.lat),lng:Number(current.lng)}:{lat:0,lng:0};
   node.textContent='';
   node.classList.add('ready');
-  const map=new Map(node,{center,zoom:hasCoords(current)?15:2,mapId:config.mapId || undefined,
-    mapTypeControl:false,streetViewControl:false,fullscreenControl:false});
-  const selected=new InfoWindow({content:'선택한 위치',disableAutoPan:true});
-  map.addListener('click',event=>{
-    if (!event.latLng) return;
-    event.stop?.();
-    select(event.latLng.toJSON());
-    selected.setPosition(event.latLng);
-    selected.open({map,shouldFocus:false});
+  const map=leaflet.map(node,{scrollWheelZoom:false,maxZoom:19}).setView([0,0],2);
+  const pin=leaflet.circleMarker([0,0],{radius:9,weight:3,color:'#fff',fillColor:'#2851c9',fillOpacity:1,interactive:false});
+  function show(coords,center=true) {
+    if (!hasCoords(coords)) return;
+    const point=[Number(coords.lat),Number(coords.lng)];
+    pin.setLatLng(point).addTo(map);
+    if (center) map.setView(point,15);
+  }
+  show(current);
+  addTiles(leaflet,map,onTileError);
+  map.on('click',event=>{
+    const {lat,lng}=event.latlng.wrap();
+    const coords={lat:Number(lat.toFixed(6)),lng:Number(lng.toFixed(6))};
+    show(coords,false);
+    select(coords);
   });
-}
-export async function searchPlaces(query,config) {
-  const api = await googleMaps(config);
-  const {Place} = await api.importLibrary('places');
-  const {places} = await Place.searchByText({textQuery:query,fields:['id','displayName','formattedAddress','location'],maxResultCount:6,language:'ko'});
-  return places.filter(place=>place.location).map(place=>({placeId:place.id,place:place.displayName,address:place.formattedAddress,
-    lat:place.location.lat(),lng:place.location.lng()}));
+  return {show,remove:()=>map.remove()};
 }
