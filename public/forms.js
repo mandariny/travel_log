@@ -94,6 +94,19 @@ export function dialogs({state,dialog,api,save,saveNickname,list,openRoom,start,
     return state.data.members.filter(member=>member.active || also.includes(member.id))
       .map(member=>[member.id,member.name+(member.active?'':' (이전 멤버)')]);
   }
+  function assignSchedule(id) {
+    const item=items('schedule').find(row=>row.id===id && !row.parent);
+    if (!item) return;
+    const {room}=state.data;
+    const {data}=item;
+    form('예정 일정 날짜 배치','<p>'+esc(data.title)+'</p>'+field('date','배치할 날짜',state.date,'date',
+      'required min="'+esc(room.start)+'" max="'+esc(room.end)+'"'),input=>{
+      const offset=Date.parse(input.date)-Date.parse(data.date);
+      const shift=value=>value?new Date(Date.parse(value.slice(0,10))+offset).toISOString().slice(0,10)+value.slice(10):value;
+      return save({action:'item',id,kind:'schedule',version:item.version,
+        data:{...data,date:input.date,start:shift(data.start),end:shift(data.end)}},'예정 일정을 배치했습니다.');
+    },{submit:'날짜 배치'});
+  }
   function edit(kind,item=null,suggested=null) {
     const room=state.data.room;
     const data=item?.data || suggested || {};
@@ -382,7 +395,8 @@ export function dialogs({state,dialog,api,save,saveNickname,list,openRoom,start,
       },
       password:()=>form('방 비밀번호 변경',field('password','새 비밀번호','','password','required minlength="6" maxlength="128"'),
         data=>save({action:'password',...data})),
-      dates:()=>form('여행 기간 변경',grid(dateField('start','시작일',room.start),dateField('end','종료일',room.end)),
+      dates:()=>form('여행 기간 변경',grid(dateField('start','시작일',room.start),dateField('end','종료일',room.end))+
+        '<p class="muted">일반 일정은 Day 순서에 맞춰 이동합니다. 줄어든 날짜의 일정은 예정으로 옮겨지고, 예약 날짜와 시각은 유지됩니다.</p>',
         data=>save({action:'dates',...data,previousStart:room.start,previousEnd:room.end},'여행 기간을 변경했습니다.')),
       leave:async()=>{if(confirm('여행방에서 탈퇴할까요? 기존 정산 이력은 보존됩니다.')){await save({action:'leave'},'탈퇴했습니다.');dialog.close();}},
       notify:async()=>{await save({action:'notify',enabled:!view.notify});settings();},
@@ -428,7 +442,7 @@ export function dialogs({state,dialog,api,save,saveNickname,list,openRoom,start,
       (notify?'도착한 알림이 없습니다.':'이 방의 알림을 껐습니다.')+'</p>')+'</div>',handlers);
   }
   const noticesDialog=notices;
-  return {demo,create,join,bookings,settings,profile,notices,photos,unsubscribe,
+  return {demo,create,join,bookings,settings,profile,notices,photos,unsubscribe,assignSchedule,
     new:kind=>edit(kind),
     edit:id=>{const item=state.data.items.find(item=>item.id===id);if(item) edit(item.kind,item);},
     suggest:index=>{const row=state.data.summary.suggestions[index];if(row) edit('transfer',null,{...row,amount:formatInput(row.minor,state.data.room.currency)});}

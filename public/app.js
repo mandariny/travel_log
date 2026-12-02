@@ -70,8 +70,11 @@ function money(units,code=state.data?.room.currency) {
 const person = id => state.data?.members.find(member=>member.id===id)?.name || '여행자';
 const items = kind => state.data.items.filter(item=>item.kind===kind);
 const scheduleRows = () => items('schedule').sort((a,b)=>(a.data.utc || '~').localeCompare(b.data.utc || '~') || a.data.title.localeCompare(b.data.title));
-function dayTabs(room) {
-  return '<div class="tabs" aria-label="여행 날짜">'+dates(room).map((date,index)=>'<button class="day" data-action="date" data-arg="'+date+'" aria-pressed="'+(date===state.date)+'"><span>Day '+(index+1)+'</span><small>'+short(date)+'</small></button>').join('')+'</div>';
+const isPlanned = ({data},room) => data.planned===true || data.date<room.start || data.date>room.end;
+function dayTabs(room,plannedCount=0) {
+  const planned=state.tab==='schedule' && state.planned;
+  return '<div class="tabs" aria-label="여행 날짜">'+dates(room).map((date,index)=>'<button class="day" data-action="date" data-arg="'+date+'" aria-pressed="'+(!planned && date===state.date)+'"><span>Day '+(index+1)+'</span><small>'+short(date)+'</small></button>').join('')+
+    (plannedCount || planned?'<button class="day" data-action="planned" aria-pressed="'+Boolean(planned)+'"><span>예정</span><small>'+plannedCount+'개</small></button>':'')+'</div>';
 }
 function scheduleTime(data) {
   return clock(data)+(data.endUtc ? '–'+clock({...data,utc:data.endUtc}) : '');
@@ -87,16 +90,27 @@ function scheduleDetails(item) {
     (data.url?'<a href="'+esc(data.url)+'" target="_blank" rel="noopener">예약 링크</a>':'')+
     '<small>'+esc(item.authorName)+' · '+showStamp(item.updated,state.data.room.zone)+' 수정'+(item.parent?' · 예약 연결':'')+'</small></div>';
 }
-function scheduleCard(item) {
+function scheduleCard(item,planned=false) {
   const {data}=item;
   const actual=data.utc && dateIn(data.utc,data.zone);
   return '<article class="event"><div class="event-time">'+esc(scheduleTime(data))+(actual && actual!==data.date?'<small>'+short(actual)+'</small>':'')+
     (data.utc && data.zone!==state.data.room.zone?'<small class="break">'+esc(data.zone)+'</small>':'')+'</div><div class="panel event-info"><div class="spread">'+
-    '<span class="badge">'+esc(data.type)+'</span>'+action('편집','edit',item.parent || item.id)+'</div>'+
+    '<span class="badge">'+esc(data.type)+'</span><div class="actions">'+
+    (planned && !item.parent?action('날짜 배치','assignSchedule',item.id):'')+
+    action(planned && item.parent?'예약 편집':'편집','edit',item.parent || item.id)+'</div></div>'+
+    (planned?'<p class="muted">'+(data.plannedDay?'이전 Day '+esc(data.plannedDay)+' · ':'')+esc(data.date)+'</p>':'')+
     '<details class="schedule-expansion" data-schedule-id="'+esc(item.id)+'"><summary>'+esc(data.title)+'</summary>'+scheduleDetails(item)+'</details></div></article>';
 }
 function scheduleScreen(room) {
-  const all=scheduleRows();
+  const rows=scheduleRows();
+  const planned=rows.filter(item=>isPlanned(item,room));
+  const all=rows.filter(item=>!isPlanned(item,room));
+  const header='<div class="spread"><h2>여행 일정</h2><div class="actions">'+action('예약 관리','bookings')+
+    (state.planned?'':action(icon('plus')+' 일정 추가','new','schedule','primary'))+'</div></div>';
+  const tabs=dayTabs(room,planned.length);
+  if (state.planned) return '<section class="section">'+header+tabs+
+    (planned.length?'<div class="stack">'+planned.map(item=>scheduleCard(item,true)).join('')+'</div>':
+      empty('예정 일정이 없어요','여행 기간에서 제외된 일정이 여기에 표시됩니다.'))+'</section>';
   const selected=all.filter(item=>item.data.date===state.date);
   const timed=selected.filter(item=>item.data.utc);
   const untimed=selected.filter(item=>!item.data.utc);
@@ -104,13 +118,12 @@ function scheduleScreen(room) {
   const time=new Date().toISOString();
   const current=all.find(({data})=>data.utc && data.utc<=time && data.endUtc>time);
   const upcoming=current || all.find(({data})=>data.utc>=time);
-  return '<section class="section"><div class="spread"><h2>여행 일정</h2><div class="actions">'+action('예약 관리','bookings')+action(icon('plus')+' 일정 추가','new','schedule','primary')+'</div></div>'+
-    dayTabs(room)+(upcoming?'<div class="panel highlight"><small>'+(current?'진행 중':'다음 일정')+'</small><h3>'+esc(upcoming.data.title)+'</h3><small>'+short(upcoming.data.date)+' · '+esc(clock(upcoming.data))+'</small></div>':'')+
+  return '<section class="section">'+header+tabs+(upcoming?'<div class="panel highlight"><small>'+(current?'진행 중':'다음 일정')+'</small><h3>'+esc(upcoming.data.title)+'</h3><small>'+short(upcoming.data.date)+' · '+esc(clock(upcoming.data))+'</small></div>':'')+
     (edge?'<p class="banner">시간이 겹치는 일정이 있습니다.</p>':'')+
-    (selected.length?'<div class="stack">'+timed.map(scheduleCard).join('')+'</div>':empty('등록된 일정이 없어요','이 날짜에 방문하거나 챙길 일을 추가해 보세요.'))+
-    (untimed.length?'<h3>시간 미정</h3><div class="stack">'+untimed.map(scheduleCard).join('')+'</div>':'')+'</section>';
+    (selected.length?'<div class="stack">'+timed.map(item=>scheduleCard(item)).join('')+'</div>':empty('등록된 일정이 없어요','이 날짜에 방문하거나 챙길 일을 추가해 보세요.'))+
+    (untimed.length?'<h3>시간 미정</h3><div class="stack">'+untimed.map(item=>scheduleCard(item)).join('')+'</div>':'')+'</section>';
 }
-const mapEntries = () => scheduleRows().filter(({data})=>data.date===state.date && hasCoords(data));
+const mapEntries = () => scheduleRows().filter(({data})=>data.planned!==true && data.date===state.date && hasCoords(data));
 function mapScreen(room) {
   return '<section class="section"><h2>장소 지도</h2>'+dayTabs(room)+
     '<div class="map route-map" id="map" role="region" aria-label="일정 장소 지도">'+(mapEntries().length?'지도를 불러오는 중…':'이 날짜에 좌표가 저장된 일정이 없어요.')+'</div>'+
@@ -205,11 +218,16 @@ async function refresh(force=false) {
     const data=await api(roomPath());
     if (version!==request || id!==state.id) return;
     const changed=JSON.stringify(data)!==JSON.stringify(state.data);
+    const previous=state.data?.room;
     const failed=state.warning;
     const loading=state.loading;
     state.warning='';state.loading=false;state.data=data;
     const self=data.members.find(member=>member.id===state.user?.id);
     if (self) state.user.name=self.name;
+    if (state.date && previous && (previous.start!==data.room.start || previous.end!==data.room.end)) {
+      const position=Date.parse(state.date)-Date.parse(previous.start);
+      state.date=new Date(Math.min(Date.parse(data.room.start)+position,Date.parse(data.room.end))).toISOString().slice(0,10);
+    }
     if (!state.date || state.date<data.room.start || state.date>data.room.end) {
       const today=dateIn(Date.now(),data.room.zone);
       state.date=today>=data.room.start && today<=data.room.end?today:data.room.start;
@@ -237,7 +255,7 @@ async function list() {
 }
 async function openRoom(id) {
   disconnect();
-  state.id=id;state.data=null;state.tab='schedule';state.date='';state.warning='';state.loading=true;
+  state.id=id;state.data=null;state.tab='schedule';state.date='';state.planned=false;state.warning='';state.loading=true;
   if (dialog.open) dialog.close();
   render();await refresh(true);
   if (state.id===id) unsubscribeRoom=window.travelSubscribe?.(id,()=>void refresh());
@@ -256,7 +274,8 @@ async function start() {
 const forms=dialogs({state,dialog,api,save,saveNickname,list,openRoom,start,toast,person,items,showStamp,money});
 const actions={
   tab:key=>{state.tab=key;render();},
-  date:date=>{state.date=date;render();app.querySelector('[data-action=date][aria-pressed=true]')?.focus({preventScroll:true});},
+  date:date=>{state.date=date;state.planned=false;render();app.querySelector('[data-action=date][aria-pressed=true]')?.focus({preventScroll:true});},
+  planned:()=>{state.planned=true;render();app.querySelector('[data-action=planned]')?.focus({preventScroll:true});},
   filter:key=>{state.filter=key;render();},
   room:openRoom,
   rooms:async()=>{disconnect();state.id=null;state.data=null;await list();},
