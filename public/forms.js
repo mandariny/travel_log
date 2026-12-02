@@ -19,6 +19,86 @@ const amount = (key,label,value,required=true)=>field(key,label,value,'text',(re
 const note = data=>textarea('memo','메모',data.memo);
 const link = data=>field('url','예약 링크',data.url,'url');
 const zoneField=(key,label,value)=>field(key,label,value,'text','placeholder="Asia/Seoul" required');
+function searchableSelect(key,label,choices,initial) {
+  const id='room-'+key;
+  return '<div class="search-select" data-search-select="'+key+'"><label class="field" for="'+id+'">'+label+
+    '<input id="'+id+'" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="'+id+'-options"'+
+    ' autocomplete="off" spellcheck="false" value="'+esc(choices.find(([code])=>code===initial)[1])+'"></label>'+
+    '<input type="hidden" name="'+key+'" value="'+initial+'">'+
+    '<ul id="'+id+'-options" class="search-options" role="listbox" aria-label="'+label+' 후보" hidden></ul>'+
+    '<p class="muted" role="status" hidden>검색 결과가 없어요.</p></div>';
+}
+function bindSearchableSelect(form,key,choices) {
+  const field=form.querySelector('[data-search-select='+key+']');
+  const input=field.querySelector('[role=combobox]');
+  const list=field.querySelector('[role=listbox]');
+  const empty=field.querySelector('[role=status]');
+  const value=form.elements[key];
+  const normalize=text=>text.normalize('NFC').toLowerCase();
+  let selected=choices.find(([code])=>code===value.value);
+  let matches=[];
+  let active=-1;
+
+  function highlight(index,scroll=false) {
+    list.children[active]?.classList.remove('active');
+    active=index;
+    const item=list.children[active];
+    if (!item) {input.removeAttribute('aria-activedescendant');return;}
+    input.setAttribute('aria-activedescendant',item.id);
+    item.classList.add('active');
+    if (scroll) item.scrollIntoView({block:'nearest'});
+  }
+  function open(query='') {
+    const terms=normalize(query.trim()).split(/\s+/).filter(Boolean);
+    matches=choices.filter(([code,label])=>terms.every(term=>normalize(code+' '+label).includes(term)));
+    list.innerHTML=matches.map(([code,label],index)=>'<li id="'+list.id+'-'+index+'" role="option" data-option="'+index+
+      '" aria-selected="'+(code===value.value)+'">'+esc(label)+'</li>').join('');
+    list.hidden=matches.length===0;
+    empty.hidden=matches.length>0;
+    input.setAttribute('aria-expanded','true');
+    list.scrollTop=0;
+    const selectedIndex=matches.indexOf(selected);
+    highlight(terms.length ? (matches.length?0:-1) : selectedIndex,!terms.length && selectedIndex>=0);
+  }
+  function close() {
+    list.hidden=true;
+    empty.hidden=true;
+    input.setAttribute('aria-expanded','false');
+    input.removeAttribute('aria-activedescendant');
+    input.value=selected[1];
+  }
+  function choose(index) {
+    if (!matches[index]) return;
+    selected=matches[index];
+    value.value=selected[0];
+    close();
+  }
+  input.addEventListener('focus',()=>{input.select();open();});
+  input.addEventListener('click',()=>{
+    if (input.value===selected[1]) input.select();
+    if (input.getAttribute('aria-expanded')==='false') open();
+  });
+  input.addEventListener('input',()=>open(input.value));
+  input.addEventListener('blur',close);
+  list.addEventListener('mousedown',event=>{if (event.target.closest('[data-option]')) event.preventDefault();});
+  list.addEventListener('click',event=>{
+    const option=event.target.closest('[data-option]');
+    if (option) choose(Number(option.dataset.option));
+  });
+  input.addEventListener('keydown',event=>{
+    if (event.isComposing) return;
+    const expanded=input.getAttribute('aria-expanded')==='true';
+    if (event.key==='ArrowDown' || event.key==='ArrowUp') {
+      event.preventDefault();
+      if (!expanded) {open();return;}
+      if (matches.length) highlight(Math.max(0,Math.min(matches.length-1,active+(event.key==='ArrowDown'?1:-1))),true);
+    } else if (expanded && ['Enter','Escape'].includes(event.key)) {
+      event.preventDefault();
+      if (event.key==='Enter') choose(active);
+      else close();
+    }
+  });
+}
 const formatInput = (minor,code) => {
   const digits=new Intl.NumberFormat('ko',{style:'currency',currency:code}).resolvedOptions().maximumFractionDigits;
   const raw=String(minor).padStart(digits+1,'0');
@@ -78,10 +158,14 @@ export function dialogs({state,dialog,api,save,saveNickname,list,openRoom,start,
     const currencies=Intl.supportedValuesOf('currency').map(code=>[code,code+' · '+currencyNames.of(code)]);
     form('여행방 만들기',field('title','여행명','','text','required maxlength="120"')+field('destination','여행지','','text','required maxlength="120"')+
       grid(dateField('start','시작일',today),dateField('end','종료일',today))+
-      grid(select('zone','여행지 시간대',timeZones,'Asia/Seoul','required'),select('currency','정산 기준 통화',currencies,'KRW','required'))+
+      searchableSelect('zone','여행지 시간대',timeZones,'Asia/Seoul')+
+      searchableSelect('currency','정산 기준 통화',currencies,'KRW')+
       field('password','방 비밀번호','','password','required minlength="6" maxlength="128" autocomplete="new-password"'),
       async body=>{const room=await api('/api/rooms',{...body,requestId,currency:body.currency.toUpperCase()});await openRoom(room.id);toast('여행방을 만들었습니다.');},
-      {submit:'방 만들기'});
+      {submit:'방 만들기',prepare:element=>{
+        bindSearchableSelect(element,'zone',timeZones);
+        bindSearchableSelect(element,'currency',currencies);
+      }});
   }
   function join() {
     if (!state.invite) return;
