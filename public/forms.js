@@ -11,6 +11,7 @@ const grid = (...children)=>'<div class="grid2">'+children.join('')+'</div>';
 const button = (label,key,style='')=>'<button class="btn '+style+'" type="button" data-dialog="'+key+'">'+label+'</button>';
 const formError = form => form.querySelector('.form-error');
 const val = form => Object.fromEntries(new FormData(form));
+const scheduleStart = ({date,startTime}) => date && startTime ? date+'T'+startTime : '';
 const types = ['관광','식사','숙소','교통','기타'];
 const dateField = (key,label,value,required=true)=>field(key,label,value,'date',required?'required':'');
 const at = (key,label,value,required=false)=>field(key,label,value,'datetime-local',required?'required':'');
@@ -72,9 +73,12 @@ export function dialogs({state,dialog,api,save,saveNickname,list,openRoom,start,
   function create() {
     const requestId=crypto.randomUUID();
     const today=new Date().toLocaleDateString('sv-SE');
+    const timeZones=['UTC',...Intl.supportedValuesOf('timeZone')].map(id=>[id,id==='Asia/Seoul'?'서울 (Asia/Seoul)':id.replaceAll('_',' ')]);
+    const currencyNames=new Intl.DisplayNames(['ko'],{type:'currency'});
+    const currencies=Intl.supportedValuesOf('currency').map(code=>[code,code+' · '+currencyNames.of(code)]);
     form('여행방 만들기',field('title','여행명','','text','required maxlength="120"')+field('destination','여행지','','text','required maxlength="120"')+
       grid(dateField('start','시작일',today),dateField('end','종료일',today))+
-      grid(zoneField('zone','여행지 시간대','Asia/Seoul'),field('currency','정산 기준 통화','KRW','text','required maxlength="3"'))+
+      grid(select('zone','여행지 시간대',timeZones,'Asia/Seoul','required'),select('currency','정산 기준 통화',currencies,'KRW','required'))+
       field('password','방 비밀번호','','password','required minlength="6" maxlength="128" autocomplete="new-password"'),
       async body=>{const room=await api('/api/rooms',{...body,requestId,currency:body.currency.toUpperCase()});await openRoom(room.id);toast('여행방을 만들었습니다.');},
       {submit:'방 만들기'});
@@ -115,8 +119,9 @@ export function dialogs({state,dialog,api,save,saveNickname,list,openRoom,start,
     let html=kind==='transfer'?'':field('title','제목',data.title,'text','required maxlength="120"');
     let prepare;
     if (kind==='schedule') {
-      html+=grid(select('type','일정 유형',types,data.type),dateField('date','시간 미정일 때 날짜',data.date || state.date))+
-        grid(at('start','시작 일시 · '+esc(room.zone),data.start),at('end','종료 일시 · '+esc(room.zone),data.end))+
+      html+=grid(select('type','일정 유형',types,data.type),field('date','일정 날짜',data.date || state.date,'date',
+        'required min="'+esc(room.start)+'" max="'+esc(room.end)+'"'))+
+        grid(field('startTime','시작 시각 · '+esc(room.zone),data.start?.slice(11,16),'time'),at('end','종료 일시 · '+esc(room.zone),data.end))+
         field('place','장소명',data.place)+field('address','주소',data.address)+
         '<fieldset class="stack"><legend>지도 좌표</legend>'+
         field('placeQuery','장소명 또는 주소 검색',data.place || data.address,'search','maxlength="160" autocomplete="off" placeholder="예: 오사카성"')+
@@ -190,12 +195,13 @@ export function dialogs({state,dialog,api,save,saveNickname,list,openRoom,start,
         element.querySelector('[data-dialog=pick-coords]').onclick=showLocation;
         function overlap() {
           const v=val(element);
+          const start=scheduleStart(v);
           const peers=items('schedule').filter(row=>row.id!==id && row.data.utc).map(({data})=>{
             const toLocal=utc=>new Intl.DateTimeFormat('sv-SE',{timeZone:room.zone,dateStyle:'short',timeStyle:'short',hourCycle:'h23'}).format(new Date(utc)).replace(' ','T');
             const start=toLocal(data.utc);
             return {start,end:data.endUtc?toLocal(data.endUtc):start};
           });
-          const warning=v.start && peers.some(row=>row.start===v.start || (row.start<(v.end || v.start) && row.end>v.start));
+          const warning=start && peers.some(row=>row.start===start || (row.start<(v.end || start) && row.end>start));
           element.querySelector('#overlap').textContent=warning?'다른 일정과 시간이 겹칩니다. 저장할 수 있습니다.':'';
         }
         element.addEventListener('input',event=>{
@@ -303,6 +309,10 @@ export function dialogs({state,dialog,api,save,saveNickname,list,openRoom,start,
         input.people=Object.keys(input).filter(key=>key.startsWith('share-')).map(key=>key.slice(6));
         input.custom=Object.fromEntries(input.people.map(key=>[key,input['custom-'+key]]));
         for (const key of Object.keys(input)) if (key.startsWith('share-') || key.startsWith('custom-')) delete input[key];
+      }
+      if (kind==='schedule') {
+        input.start=scheduleStart(input);
+        delete input.startTime;
       }
       if (kind==='transfer') input.title='송금 기록';
       if (element.elements.done) input.done=element.elements.done.checked;
