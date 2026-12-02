@@ -24,7 +24,7 @@ const formatInput = (minor,code) => {
   return digits?raw.slice(0,-digits)+'.'+raw.slice(-digits):raw;
 };
 
-export function dialogs({state,dialog,api,save,list,openRoom,start,toast,person,items,showStamp,money}) {
+export function dialogs({state,dialog,api,save,saveNickname,list,openRoom,start,toast,person,items,showStamp,money}) {
   let disposeLocationMap;
   dialog.addEventListener('close',()=>{
     if (!dialog.open) {disposeLocationMap?.();disposeLocationMap=undefined;}
@@ -357,10 +357,15 @@ export function dialogs({state,dialog,api,save,list,openRoom,start,toast,person,
       finally {await existing.unsubscribe();}
     }
   }
+  function profile() {
+    form('내 프로필',field('nickname','별명',state.user.name,'text','required maxlength="120" autocomplete="nickname"')+
+      '<p class="muted">모든 여행방에서 이 별명으로 표시됩니다.</p>',data=>saveNickname(data.nickname),{submit:'별명 변경'});
+  }
   function settings() {
     const view=state.data,room=view.room;
     const owner=room.owner===state.user.id;
     const handlers={
+      profile,
       invite:async()=>{
         const result=await api('/api/rooms/'+room.id+'/invite',{});
         if (state.data?.room.id!==room.id || !dialog.open) return;
@@ -400,7 +405,8 @@ export function dialogs({state,dialog,api,save,list,openRoom,start,toast,person,
       handlers['kick-'+m.id]=async()=>{if(confirm(m.name+' 님을 내보낼까요?')){await save({action:'kick',target:m.id});settings();}};
       handlers['delegate-'+m.id]=async()=>{if(confirm(m.name+' 님에게 방장을 위임할까요?')){await save({action:'delegate',target:m.id});settings();}};
     }
-    show('멤버 및 설정','<section class="stack"><h3>여행 기간</h3><div class="spread"><p>'+esc(room.start+' – '+room.end)+'</p>'+
+    show('멤버 및 설정','<div class="actions">'+button('내 프로필','profile')+'</div>'+
+      '<section class="section"><h3>여행 기간</h3><div class="spread"><p>'+esc(room.start+' – '+room.end)+'</p>'+
       (owner?button('여행 기간 변경','dates'):'')+'</div></section>'+
       (owner?'<section class="stack"><h3>초대</h3><p class="muted">링크 하나로 한 명을 초대할 수 있습니다. 링크는 24시간 동안 유효하며 참여할 때 방 비밀번호가 필요합니다.</p>'+
       '<div class="actions">'+button('초대 링크 만들기','invite')+button('방 비밀번호 변경','password')+'</div>'+
@@ -422,7 +428,7 @@ export function dialogs({state,dialog,api,save,list,openRoom,start,toast,person,
       (notify?'도착한 알림이 없습니다.':'이 방의 알림을 껐습니다.')+'</p>')+'</div>',handlers);
   }
   const noticesDialog=notices;
-  return {demo,create,join,bookings,settings,notices,photos,unsubscribe,
+  return {demo,create,join,bookings,settings,profile,notices,photos,unsubscribe,
     new:kind=>edit(kind),
     edit:id=>{const item=state.data.items.find(item=>item.id===id);if(item) edit(item.kind,item);},
     suggest:index=>{const row=state.data.summary.suggestions[index];if(row) edit('transfer',null,{...row,amount:formatInput(row.minor,state.data.room.currency)});}

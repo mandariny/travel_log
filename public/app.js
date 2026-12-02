@@ -41,6 +41,14 @@ async function save(body,message='저장했습니다.') {
   toast(message);
   await refresh(true);
 }
+async function saveNickname(nickname) {
+  const user=state.user;
+  const {name}=await api('/api/profile',{nickname});
+  if (state.user?.id!==user.id) return;
+  state.user.name=name;
+  toast('별명을 변경했습니다.');
+  if (state.id) await refresh(true);
+}
 function dateIn(instant,zone) {
   return new Intl.DateTimeFormat('sv-SE',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(instant));
 }
@@ -165,7 +173,7 @@ function render() {
       '<button class="btn icon-only" data-action="photos" aria-label="여행 사진">'+icon('photo')+'</button>'+
       '<button class="btn icon-only" data-action="notices" aria-label="알림">'+icon('bell')+(state.data.notices.some(n=>!n.read)?'<span class="unread"></span>':'')+'</button>'+
       '<button class="btn icon-only" data-action="settings" aria-label="멤버 및 설정">'+icon('gear')+'</button>':
-    state.user?action('로그아웃','logout'):'')+'</div></div></header><main class="shell">'+
+    state.user?action('내 프로필','profile')+action('로그아웃','logout'):'')+'</div></div></header><main class="shell">'+
     '<section class="hero"><small>'+(room?icon('map')+' '+esc(room.destination):'')+'</small><h1>'+esc(room?.title || state.config.name)+'</h1><p>'+
     (room?esc(room.start+' – '+room.end+' · '+room.zone):'친구들과 여행 일정부터 준비물까지 한곳에서 관리하세요.')+'</p></section>'+
     (state.user?.mode==='demo'?'<p class="banner">로컬 데모 · 실제 Google 계정 및 운영 데이터와 분리됩니다.</p>':'')+
@@ -200,6 +208,8 @@ async function refresh(force=false) {
     const failed=state.warning;
     const loading=state.loading;
     state.warning='';state.loading=false;state.data=data;
+    const self=data.members.find(member=>member.id===state.user?.id);
+    if (self) state.user.name=self.name;
     if (!state.date || state.date<data.room.start || state.date>data.room.end) {
       const today=dateIn(Date.now(),data.room.zone);
       state.date=today>=data.room.start && today<=data.room.end?today:data.room.start;
@@ -243,7 +253,7 @@ async function start() {
     } else if (user && state.invite) forms.join();
   } catch {state.warning='서버에 연결할 수 없습니다.';render();}
 }
-const forms=dialogs({state,dialog,api,save,list,openRoom,start,toast,person,items,showStamp,money});
+const forms=dialogs({state,dialog,api,save,saveNickname,list,openRoom,start,toast,person,items,showStamp,money});
 const actions={
   tab:key=>{state.tab=key;render();},
   date:date=>{state.date=date;render();app.querySelector('[data-action=date][aria-pressed=true]')?.focus({preventScroll:true});},

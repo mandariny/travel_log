@@ -138,7 +138,13 @@ async function route(request:Request,{params}:Context) {
       id:identity.id,mode:identity.is_anonymous?"demo":"google",
       name:String(identity.user_metadata.full_name || identity.user_metadata.name || "여행자").trim().slice(0,120) || "여행자"
     }:null;
-    if (part==="session" && path.length===1 && !isWrite) return json({user,config});
+    if (part==="session" && path.length===1 && !isWrite) {
+      if (client && user) {
+        const profile=result(await client.from("profiles").select("name").eq("id",user.id).maybeSingle());
+        if (profile) user.name=profile.name;
+      }
+      return json({user,config});
+    }
     if (!client) return json({error:"Supabase 설정이 필요합니다."},503);
     const ip=request.headers.get("x-real-ip") || "local";
     if (part==="demo" && path.length===1 && method==="POST") {
@@ -150,6 +156,12 @@ async function route(request:Request,{params}:Context) {
       return json({ok:true});
     }
     if (!user) return json({error:"로그인해 주세요."},401);
+    if (part==="profile" && path.length===1 && method==="POST") {
+      const input=await body(request);
+      const nickname=clean(input.nickname,"별명",120);
+      const name=result(await serviceClient().rpc("travel_set_nickname",{p_user:user.id,p_nickname:nickname}));
+      return json({name});
+    }
     if (part==="logout" && path.length===1 && method==="POST") {
       await client.auth.signOut({scope:"local"});return json({ok:true});
     }
